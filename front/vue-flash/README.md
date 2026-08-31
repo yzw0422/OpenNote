@@ -2,25 +2,6 @@
 
 This template should help get you started developing with Vue 3 in Vite.
 
-## 云筏集前端架构
-
-本工程是 RAG NoteBook 的 Vue 3 前端骨架，采用按业务域拆分的结构：
-
-```text
-src/
-├── api/          # Axios 请求层、接口地址和领域 API
-├── components/   # common、layout 及业务组件
-├── composables/   # SSE、上传、分页、自动保存等可复用流程
-├── config/        # 导航和运行时配置
-├── layouts/       # MainLayout、AuthLayout
-├── router/        # 路由和登录态守卫
-├── stores/        # Pinia 全局状态
-├── types/         # 通用及领域 TypeScript 类型
-└── views/         # auth、dashboard、notes、chat、knowledge、graph、review、system
-```
-
-当前业务页先以占位视图提供可导航骨架，后续按 `docs/development_tasks.md` 的 VF-00～VF-08 任务逐步替换。旧的 `src/views/layout/` 和 `src/utils/request.ts` 暂时保留作为兼容代码，新功能统一使用 `src/layouts/`、`src/api/client.ts` 和 Pinia。
-
 ## Recommended IDE Setup
 
 [VS Code](https://code.visualstudio.com/) + [Vue (Official)](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
