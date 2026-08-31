@@ -4,33 +4,36 @@ import { JWT_KEY } from '../../utils/request'
 
 import iconEdit from '../../assets/layoutasideicon/ic_public_edit.svg'
 import iconMessage from '../../assets/layoutasideicon/ic_public_message.svg'
-import iconContacts from '../../assets/layoutasideicon/ic_public_contacts.svg'
+import iconList from '../../assets/layoutasideicon/ic_public_view_list.svg'
 import iconTime from '../../assets/layoutasideicon/ic_public_time.svg'
-import iconSearch from '../../assets/layoutasideicon/ic_public_input_search.svg'
-import iconBack from '../../assets/layoutasideicon/ic_public_back.svg'
+import iconFolder from '../../assets/layoutasideicon/ic_public_folder.svg'
+import iconGraph from '../../assets/layoutasideicon/ic_gallery_aperture.svg'
 import iconDetail from '../../assets/layoutasideicon/ic_public_detail.svg'
 import iconSettings from '../../assets/layoutasideicon/ic_public_settings.svg'
 import iconQuit from '../../assets/layoutasideicon/ic_public_quit.svg'
+import iconContacts from '../../assets/layoutasideicon/ic_public_contacts.svg'
 
 interface MenuItem {
   label: string
   to: string
   icon: string
+  logout?: boolean
 }
 
 const mainMenus: MenuItem[] = [
   { label: '笔记', to: '/notes', icon: iconEdit },
   { label: 'AI对话', to: '/chat', icon: iconMessage },
-  { label: '会话管理', to: '/sessions', icon: iconContacts },
+  { label: '会话管理', to: '/sessions', icon: iconList },
   { label: '每日回顾', to: '/review', icon: iconTime },
-  { label: '知识库', to: '/knowledge', icon: iconSearch },
-  { label: '知识图谱', to: '/graph', icon: iconBack },
+  { label: '知识库', to: '/knowledge', icon: iconFolder },
+  { label: '知识图谱', to: '/graph', icon: iconGraph },
 ]
 
 const bottomMenus: MenuItem[] = [
-  { label: '个人信息', to: '/profile', icon: iconDetail },
+  { label: '个人信息', to: '/profile', icon: iconContacts },
   { label: '设置', to: '/settings', icon: iconSettings },
   { label: '关于我们', to: '/about', icon: iconDetail },
+  { label: '退出登录', to: '/login', icon: iconQuit, logout: true },
 ]
 
 const router = useRouter()
@@ -53,14 +56,16 @@ const handleLogout = () => {
     </nav>
 
     <div class="bottom-menus">
-      <RouterLink v-for="item in bottomMenus" :key="item.to" :to="item.to" class="menu-item">
-        <img :src="item.icon" class="menu-icon" alt="">
-        <span>{{ item.label }}</span>
-      </RouterLink>
-      <button class="menu-item logout" @click="handleLogout">
-        <img :src="iconQuit" class="menu-icon" alt="">
-        <span>退出登录</span>
-      </button>
+      <template v-for="item in bottomMenus" :key="item.label">
+        <RouterLink v-if="!item.logout" :to="item.to" class="menu-item">
+          <img :src="item.icon" class="menu-icon" alt="">
+          <span>{{ item.label }}</span>
+        </RouterLink>
+        <RouterLink v-else :to="item.to" class="menu-item logout" @click="handleLogout">
+          <img :src="item.icon" class="menu-icon" alt="">
+          <span>{{ item.label }}</span>
+        </RouterLink>
+      </template>
     </div>
   </aside>
 </template>
@@ -75,7 +80,7 @@ const handleLogout = () => {
 
 .title {
   padding: 20px;
-  font-size: 22px;
+  font-size: 25px;
   font-weight: 600;
   color:black
 }
@@ -104,7 +109,7 @@ const handleLogout = () => {
   border: none;
   border-radius: 6px;
   font-size: 15px;
-  color: #878787;
+  color: #757575;
   background: transparent;
   text-decoration: none;
   text-align: left;
@@ -131,7 +136,4 @@ const handleLogout = () => {
   filter: brightness(0) saturate(100%) invert(54%) sepia(63%) saturate(3076%) hue-rotate(180deg) brightness(97%) contrast(106%);
 }
 
-.logout {
-  color: #f56c6c;
-}
 </style>
