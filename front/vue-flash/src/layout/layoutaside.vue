@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { JWT_KEY } from '../utils/request'
 
@@ -38,6 +39,8 @@ const bottomMenus: MenuItem[] = [
 
 const router = useRouter()
 
+const collapsed = ref(false)
+
 const handleLogout = () => {
   localStorage.removeItem(JWT_KEY)
   router.push('/login')
@@ -45,8 +48,11 @@ const handleLogout = () => {
 </script>
 
 <template>
-  <aside class="aside">
-    <div class="title">云筏集</div>
+  <aside class="aside" :class="{ collapsed }">
+    <div class="title">
+      <span class="title-text">云筏集</span>
+      <img src="../assets/layoutasideicon/collapse.svg" class="title-icon" alt="" @click="collapsed = !collapsed">
+    </div>
 
     <nav class="main-menus">
       <RouterLink v-for="item in mainMenus" :key="item.to" :to="item.to" class="menu-item">
@@ -72,18 +78,65 @@ const handleLogout = () => {
 
 <style scoped>
 .aside {
-  width: 300px;
+  width: 260px;
   height: 100vh;
   display: flex;
   flex-direction: column;
+  transition: width 0.2s;
+}
+
+.aside.collapsed {
+  width: 64px;
 }
 
 .title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 20px;
   font-size: 24px;
   font-weight: 600;
   color:black;
-  font-family:Noto Serif SC
+  font-family:Noto Serif SC;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.title img {
+  width: 20px;
+  height: 20px;
+  margin-left: 120px;
+  flex-shrink: 0;
+  cursor: pointer;
+  border-radius: 6px;
+  box-sizing: border-box;
+  transition: background 0.2s;
+}
+
+.title img:hover {
+  background: #e0e0e0;
+}
+
+.aside.collapsed .title {
+  justify-content: center;
+  padding: 20px 0;
+}
+
+.aside.collapsed .title-text {
+  display: none;
+}
+
+.aside.collapsed .title img {
+  margin-left: 0;
+}
+
+.aside.collapsed .menu-item {
+  justify-content: center;
+  padding: 10px 0;
+}
+
+.aside.collapsed .menu-item span {
+  display: none;
 }
 
 .main-menus {
@@ -125,7 +178,12 @@ const handleLogout = () => {
 }
 
 .menu-item:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: #e0e0e0;
+  color: #000;
+}
+
+.menu-item:hover .menu-icon {
+  filter: brightness(0) saturate(100%) invert(0%);
 }
 
 .menu-item.router-link-active {
