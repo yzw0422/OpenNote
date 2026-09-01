@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { RouterLink, useRouter } from 'vue-router'
-import { JWT_KEY } from '../../utils/request'
+import { JWT_KEY } from '../utils/request'
 
-import iconEdit from '../../assets/layoutasideicon/ic_public_edit.svg'
-import iconMessage from '../../assets/layoutasideicon/ic_public_message.svg'
-import iconList from '../../assets/layoutasideicon/ic_public_view_list.svg'
-import iconTime from '../../assets/layoutasideicon/ic_public_time.svg'
-import iconFolder from '../../assets/layoutasideicon/ic_public_folder.svg'
-import iconGraph from '../../assets/layoutasideicon/ic_gallery_aperture.svg'
-import iconDetail from '../../assets/layoutasideicon/ic_public_detail.svg'
-import iconSettings from '../../assets/layoutasideicon/ic_public_settings.svg'
-import iconQuit from '../../assets/layoutasideicon/ic_public_quit.svg'
-import iconContacts from '../../assets/layoutasideicon/ic_public_contacts.svg'
+import iconEdit from '../assets/layoutasideicon/ic_public_edit.svg'
+import iconMessage from '../assets/layoutasideicon/ic_public_message.svg'
+import iconList from '../assets/layoutasideicon/ic_public_view_list.svg'
+import iconTime from '../assets/layoutasideicon/ic_public_time.svg'
+import iconFolder from '../assets/layoutasideicon/ic_public_folder.svg'
+import iconGraph from '../assets/layoutasideicon/ic_gallery_aperture.svg'
+import iconDetail from '../assets/layoutasideicon/ic_public_detail.svg'
+import iconSettings from '../assets/layoutasideicon/ic_public_settings.svg'
+import iconQuit from '../assets/layoutasideicon/ic_public_quit.svg'
+import iconContacts from '../assets/layoutasideicon/ic_public_contacts.svg'
 
 interface MenuItem {
   label: string
@@ -80,9 +80,10 @@ const handleLogout = () => {
 
 .title {
   padding: 20px;
-  font-size: 25px;
+  font-size: 24px;
   font-weight: 600;
-  color:black
+  color:black;
+  font-family:Noto Serif SC
 }
 
 .main-menus {
