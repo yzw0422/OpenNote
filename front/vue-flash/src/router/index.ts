@@ -11,7 +11,7 @@ const router = createRouter({
     },
     {
       path: '/',
-      component: () => import('@/views/layout/index.vue'),
+      component: () => import('@/layout/index.vue'),
       redirect: '/dashboard',
       children: [
         { path: 'dashboard', name: 'dashboard', component: () => import('@/views/PlaceholderView.vue'), props: { title: '仪表盘' } },
@@ -23,7 +23,7 @@ const router = createRouter({
         { path: 'graph', name: 'graph', component: () => import('@/views/PlaceholderView.vue'), props: { title: '知识图谱' } },
         { path: 'profile', name: 'profile', component: () => import('@/views/PlaceholderView.vue'), props: { title: '个人信息' } },
         { path: 'settings', name: 'settings', component: () => import('@/views/PlaceholderView.vue'), props: { title: '设置' } },
-        { path: 'about', name: 'about', component: () => import('@/views/PlaceholderView.vue'), props: { title: '关于我们' } },
+        { path: 'about', name: 'about', component: () => import('@/views/aboutus.vue'), props: { title: '关于我们' } },
       ],
     },
   ],
