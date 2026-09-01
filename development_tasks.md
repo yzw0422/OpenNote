@@ -348,3 +348,79 @@
 4. 后端有对应单元/集成测试，前端至少完成类型检查、构建和关键交互自测。
 5. 完成用户数据隔离、安全检查、日志脱敏和资源释放检查。
 6. PR 描述、分支命名、提交信息、截图/日志和回滚方案完整。
+
+## 8. 云筏集 Vue 3 前端重构方案
+
+### 8.1 当前结构评估
+
+云筏集目录 `C:/Users/yzwer/Desktop/云筏集/云筏集/vue-flash` 当前是 Vite + Vue 3 初始工程，结构本身不乱，但还处于骨架阶段：
+
+- `src/views/` 只有 `PlaceholderView.vue`，现有业务路由全部指向占位页。
+- `src/views/layout/layoutaside.vue` 同时承担导航数据、图标资源、退出登录和样式，后续菜单变多后会变成高耦合文件。
+- `src/utils/request.ts` 已有 Axios 封装，但 API 按业务域尚未拆分，响应码兼容和登录态恢复也应集中处理。
+- `src/types/index.ts` 只有通用分页类型，笔记、知识库、会话、图谱等领域类型应拆分或按领域扩展。
+- 尚未建立 `api/`、`stores/`、`components/common/`、`components/business/` 等业务边界。
+
+建议保留现有 `assets/` 和 `views/layout/` 兼容入口，新增按业务域的目录；不要把所有接口、状态和页面逻辑集中到一个组件中。
+
+### 8.2 Vue 3 推荐目录
+
+```text
+vue-flash/src/
+├── api/                         # 按领域封装 HTTP/SSE 请求
+│   ├── client.ts                # Axios 实例、JWT、401/错误处理
+│   ├── endpoints.ts             # 接口地址常量
+│   ├── auth.ts                  # 用户认证
+│   ├── notes.ts                 # 笔记和模板
+│   ├── knowledge.ts             # 知识库上传/文档
+│   ├── chat.ts                  # Agent 对话/SSE
+│   ├── sessions.ts              # 会话历史
+│   ├── review.ts                # 间隔重复
+│   └── graph.ts                 # 知识图谱
+├── components/
+│   ├── common/                  # Button、Dialog、EmptyState、Loading
+│   ├── layout/                  # Sidebar、Header、Breadcrumb
+│   ├── notes/                   # 编辑器、标签、批量操作
+│   ├── knowledge/               # 上传队列、文档抽屉、切片卡片
+│   ├── chat/                    # 消息气泡、引用、思考过程
+│   └── graph/                   # G6 画布、实体面板
+├── composables/                 # useSSE、usePagination、useUpload
+├── layouts/                     # MainLayout、AuthLayout
+├── router/                      # 路由和鉴权守卫
+├── stores/                      # Pinia：auth、session、settings
+├── types/                       # api.ts、graph.ts、common.ts
+├── views/
+│   ├── auth/                    # Login/Register
+│   ├── dashboard/               # 首页概览
+│   ├── notes/                   # 列表/编辑器
+│   ├── chat/                    # AI 对话/会话
+│   ├── knowledge/               # 知识库
+│   ├── review/                  # 每日回顾
+│   ├── graph/                   # 知识图谱
+│   └── system/                  # 个人信息/设置/关于
+├── config/                      # 导航、运行时配置
+└── styles/                      # 主题变量、全局样式
+```
+
+### 8.3 Vue 3 任务与文件位置
+
+| 任务 | 分支 | 主要文件 | 技术栈 |
+| --- | --- | --- | --- |
+| VF-00 工程基线和路由守卫 | `feature/frontend-vue-foundation` | `src/main.ts`、`src/router/index.ts`、`src/layouts/`、`src/stores/auth.ts` | Vue 3 Composition API、`<script setup>`、Vue Router 5、Pinia、TypeScript、Vite |
+| VF-01 请求层和接口契约 | `feature/frontend-vue-api` | `src/api/client.ts`、`src/api/endpoints.ts`、`src/types/` | Axios、Axios Interceptor、JWT Bearer、Pydantic/OpenAPI 对齐、TypeScript |
+| VF-02 登录和用户中心 | `feature/frontend-vue-auth` | `src/views/auth/LoginView.vue`、`src/views/system/ProfileView.vue`、`src/stores/auth.ts` | Vue Form、Pinia、Axios、`FormData`、路由 meta 鉴权 |
+| VF-03 笔记模块 | `feature/frontend-vue-notes` | `src/views/notes/`、`src/components/notes/`、`src/api/notes.ts` | Vue 3、Tiptap Vue、Markdown 转换、Pinia/局部状态、AbortController |
+| VF-04 知识库模块 | `feature/frontend-vue-knowledge` | `src/views/knowledge/`、`src/components/knowledge/`、`src/api/knowledge.ts` | multipart、Fetch ReadableStream/SSE、拖拽上传、文件状态机 |
+| VF-05 AI 对话和会话 | `feature/frontend-vue-chat` | `src/views/chat/`、`src/components/chat/`、`src/composables/useSSE.ts` | Fetch SSE、ReadableStream、AbortController、Markdown 渲染、Pinia |
+| VF-06 图谱模块 | `feature/frontend-vue-graph` | `src/views/graph/`、`src/components/graph/`、`src/api/graph.ts` | @antv/g6、Cypher 返回模型映射、Vue 响应式、SSE |
+| VF-07 回顾、模板和设置 | `feature/frontend-vue-system` | `src/views/review/`、`src/views/system/`、`src/api/review.ts` | Vue 3、Pinia、date-fns、拖拽排序、i18n |
+| VF-08 质量与发布 | `feature/frontend-vue-quality` | `package.json`、`eslint.config.ts`、`tsconfig.app.json`、CI | vue-tsc、ESLint、Oxlint、Prettier、Vitest/Playwright（可选）、Vite build |
+
+### 8.4 模块边界规则
+
+1. `views` 负责页面编排，不能直接写复杂 Axios 请求；请求放入 `api`，跨页面状态放入 Pinia。
+2. `components` 只负责可复用 UI 和交互，通过 props/emits 或 composable 通信；不直接修改其他模块的 store。
+3. `api` 只处理请求、响应转换和错误归一化，不包含页面跳转和 toast 文案。
+4. `composables` 复用异步流程（SSE、上传、分页、自动保存），必须在卸载时取消请求或关闭连接。
+5. `types` 与后端接口字段保持一致；后端接口变更必须同时更新 `endpoints.ts`、领域类型和联调记录。
+6. `views/layout/layoutaside.vue` 后续只作为兼容入口，新的导航数据迁移到 `src/config/navigation.ts`，新的侧边栏放到 `src/components/layout/`。
