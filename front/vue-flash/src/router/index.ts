@@ -23,7 +23,7 @@ const router = createRouter({
         { path: 'graph', name: 'graph', component: () => import('@/views/PlaceholderView.vue'), props: { title: '知识图谱' } },
         { path: 'profile', name: 'profile', component: () => import('@/views/Personal Info.vue'), props: { title: '个人信息' } },
         { path: 'settings', name: 'settings', component: () => import('@/views/PlaceholderView.vue'), props: { title: '设置' } },
-        { path: 'about', name: 'about', component: () => import('@/views/aboutus.vue'), props: { title: '关于我们' } },
+        { path: 'about', name: 'about', component: () => import('@/views/Aboutus.vue'), props: { title: '关于我们' } },
       ],
     },
   ],
