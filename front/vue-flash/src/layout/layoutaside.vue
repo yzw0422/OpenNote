@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { JWT_KEY } from '../utils/request'
-
+/* 导入相应侧边栏的图标 */
 import iconEdit from '../assets/layoutasideicon/ic_public_edit.svg'
 import iconMessage from '../assets/layoutasideicon/ic_public_message.svg'
 import iconList from '../assets/layoutasideicon/ic_public_view_list.svg'
@@ -13,7 +13,7 @@ import iconDetail from '../assets/layoutasideicon/ic_public_detail.svg'
 import iconSettings from '../assets/layoutasideicon/ic_public_settings.svg'
 import iconQuit from '../assets/layoutasideicon/ic_public_quit.svg'
 import iconContacts from '../assets/layoutasideicon/ic_public_contacts.svg'
-
+/* 定义item类型 */
 interface MenuItem {
   label: string
   to: string
@@ -38,9 +38,9 @@ const bottomMenus: MenuItem[] = [
 ]
 
 const router = useRouter()
-
+/* 判断是否折叠 */
 const collapsed = ref(false)
-
+/* 点击退出登录按钮时，清空token并跳转到登录页面 */
 const handleLogout = () => {
   localStorage.removeItem(JWT_KEY)
   router.push('/login')
@@ -49,18 +49,19 @@ const handleLogout = () => {
 
 <template>
   <aside class="aside" :class="{ collapsed }">
+    <!-- 云筏集标题 -->
     <div class="title">
       <span class="title-text">云筏集</span>
       <img src="../assets/layoutasideicon/collapse.svg" class="title-icon" alt="" @click="collapsed = !collapsed">
     </div>
-
+    <!-- 主菜单 -->
     <nav class="main-menus">
       <RouterLink v-for="item in mainMenus" :key="item.to" :to="item.to" class="menu-item">
         <img :src="item.icon" class="menu-icon" alt="">
         <span>{{ item.label }}</span>
       </RouterLink>
     </nav>
-
+    <!-- 底部菜单 -->
     <div class="bottom-menus">
       <template v-for="item in bottomMenus" :key="item.label">
         <RouterLink v-if="!item.logout" :to="item.to" class="menu-item">
@@ -184,6 +185,14 @@ const handleLogout = () => {
 
 .menu-item:hover .menu-icon {
   filter: brightness(0) saturate(100%) invert(0%);
+}
+
+.logout:hover {
+  color: #f56c6c;
+}
+
+.logout:hover .menu-icon {
+  filter: brightness(0) saturate(100%) invert(58%) sepia(46%) saturate(3920%) hue-rotate(338deg) brightness(91%) contrast(96%);
 }
 
 .menu-item.router-link-active {
