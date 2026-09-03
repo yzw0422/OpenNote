@@ -1,3 +1,4 @@
+<!-- 该组件用于显示关于我们页面 -->
 <script setup lang="ts">
 
 </script>
@@ -5,6 +6,7 @@
 <template>
     <div class="about">
       <h1>关于我们</h1>  
+      <!-- 内容与相关技术栈 -->
       <div class="content">
         <p>
           云笺集是一个智能笔记与知识管理平台，结合 AI 大模型与知识图谱能力，帮助你更好地记录、整理和回顾知识。
