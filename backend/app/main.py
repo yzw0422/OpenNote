@@ -5,10 +5,11 @@ from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from starlette.staticfiles import StaticFiles
 from pathlib import Path
+from backend.app.router.user import router as user_router
 app = FastAPI()
 
 #将来加上对应的路由分支
-
+app.include_router(user_router)
 
 #加载环境变量
 
@@ -32,7 +33,7 @@ app.add_middleware(
 
 media_dir = Path.cwd().parent.parent / "media"
 Path(media_dir).mkdir(parents=True, exist_ok=True)
-app.mount("../../media",StaticFiles(directory=media_dir),name="media")
+app.mount("/media",StaticFiles(directory=media_dir),name="media")
 
 @app.get("/health")
 async def health_check():
