@@ -1,3 +1,4 @@
+<!-- 临时跳转组件 -->
 <script setup lang="ts">
 defineProps<{
   title: string
