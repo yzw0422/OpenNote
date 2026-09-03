@@ -85,7 +85,7 @@ async def get_redis_cache_json(key:str) -> dict | None:
         logger.warning(f"获取redis的缓存失败：{e}")
         return None
 
-async def set_redis_cache_str(key:str, value:Any,expire:int = 3600)->bool:
+async def set_redis_cache(key:str, value:Any,expire:int = 3600)->bool:
     """
     根据key设置redis缓存
 
