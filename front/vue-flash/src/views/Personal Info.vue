@@ -1,6 +1,8 @@
 <!-- 该组件用于显示个人信息页面 -->
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
+import defaultAvatar from '../assets/logo.svg'
+import iconCamera from '../assets/personalinfoicon/ic_public_camera.svg'
 
 /* ============ 类型定义 ============ */
 /** 个人信息字段：label 为显示名称，value 为字段值 */
@@ -24,6 +26,8 @@ const maxLengths: Record<string, number> = {
 }
 /** localStorage 存储键名 */
 const STORAGE_KEY = 'personal-info'
+/** localStorage 中头像的存储键名 */
+const AVATAR_KEY = 'personal-avatar'
 
 /* ============ 个人信息数据 ============ */
 /** 响应式的个人信息数据，初始值用 '-' 表示暂无 */
@@ -34,6 +38,12 @@ const profileFields = reactive<ProfileField[]>([
   { label: '性别', value: '-' },
   { label: '个人简介', value: '-' },
 ])
+
+/* ============ 头像状态 ============ */
+/** 头像图片（压缩后的 base64 data URL），为空时显示默认 logo */
+const avatarDataUrl = ref('')
+/** 隐藏的文件选择框 DOM 引用 */
+const avatarInput = ref<HTMLInputElement | null>(null)
 
 /* ============ 工具函数 ============ */
 /** 校验邮箱：@qq.com 需为 5-11 位数字 QQ 号，其它邮箱本地名至少 2 个字符 */
@@ -74,11 +84,76 @@ function loadFromStorage() {
   }
 }
 
+/* ============ 头像上传 ============ */
+/** 从 localStorage 读取并回填头像 */
+function loadAvatar() {
+  avatarDataUrl.value = localStorage.getItem(AVATAR_KEY) || ''
+}
+
+/** 把选中文件读取为 data URL（Promise 化 FileReader） */
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result as string)
+    reader.onerror = () => reject(new Error('图片读取失败'))
+    reader.readAsDataURL(file)
+  })
+}
+
+/** 居中裁剪成正方形并缩放，再压缩成 JPEG 的 data URL，避免超出 localStorage 容量 */
+function cropAndCompress(dataUrl: string, maxSize: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const image = new Image()
+    image.onload = () => {
+      const side = Math.min(image.naturalWidth, image.naturalHeight)
+      const sx = (image.naturalWidth - side) / 2
+      const sy = (image.naturalHeight - side) / 2
+      const size = Math.min(maxSize, side)
+      const canvas = document.createElement('canvas')
+      canvas.width = size
+      canvas.height = size
+      const ctx = canvas.getContext('2d')
+      if (!ctx) {
+        reject(new Error('浏览器不支持 canvas'))
+        return
+      }
+      ctx.drawImage(image, sx, sy, side, side, 0, 0, size, size)
+      resolve(canvas.toDataURL('image/jpeg', 0.85))
+    }
+    image.onerror = () => reject(new Error('图片加载失败'))
+    image.src = dataUrl
+  })
+}
+
+/** 用户选择文件后：校验 → 裁剪压缩 → 预览并持久化 */
+async function onPickAvatar(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (!file.type.startsWith('image/')) {
+    alert('请选择图片文件')
+    return
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    alert('图片大小不能超过 5MB')
+    return
+  }
+  try {
+    const raw = await readFileAsDataUrl(file)
+    avatarDataUrl.value = await cropAndCompress(raw, 256)
+    localStorage.setItem(AVATAR_KEY, avatarDataUrl.value)
+  } catch {
+    alert('头像上传失败')
+  }
+}
+
 /* ============ 编辑相关操作 ============ */
 /** 编辑前记录字段原始值的快照（供取消时还原），并把占位符 '-' 清空 */
 let snapshot: Record<string, string> = {}
 
 /** 点击“编辑”：记录快照并进入编辑态 */
+/* 查找profileFields各个信息，如果有-，那就清空value。 */
 function startEdit() {
   snapshot = {}
   profileFields.forEach((field) => {
@@ -121,6 +196,7 @@ function saveEdit() {
 
 /* ============ 初始化 ============ */
 loadFromStorage()
+loadAvatar()
 </script>
 
 <template>
@@ -134,7 +210,11 @@ loadFromStorage()
       </h1>
       <div class="content" :class="{ editing: isEditing }">
         <div class="photo">
-            <span class="avatar"><img src="../assets/logo.svg" alt="头像"></span>
+            <span class="avatar" :class="{ editable: isEditing }" title="更换头像" @click="isEditing && avatarInput?.click()">
+                <img :src="avatarDataUrl || defaultAvatar" alt="头像">
+                <img class="camera" :src="iconCamera" alt="更换头像">
+            </span>
+            <input ref="avatarInput" type="file" accept="image/*" class="avatar-input" @change="onPickAvatar">
         </div>
         <div v-for="field in profileFields" :key="field.label" class="field">
             <span class="label">{{ field.label }}</span>
@@ -279,6 +359,7 @@ loadFromStorage()
         padding: 0 0 16px;
         margin-bottom: 16px;
         .avatar {
+            position: relative;
             display: block;
             width: 64px;
             height: 64px;
@@ -286,11 +367,43 @@ loadFromStorage()
             overflow: hidden;
             border: 1px solid #eaeaea;
             background-color: #faf9f4;
+            &.editable {
+                cursor: pointer;
+            }
             img {
                 width: 100%;
                 height: 100%;
                 object-fit: cover;
             }
+            .camera {
+                position: absolute;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                width: 24px;
+                height: 24px;
+                filter: brightness(0) invert(1);
+                opacity: 0;
+                transition: opacity 0.2s;
+                pointer-events: none;
+            }
+            &::after {
+                content: '';
+                position: absolute;
+                inset: 0;
+                border-radius: 50%;
+                background-color: rgba(0, 0, 0, 0);
+                transition: background-color 0.2s;
+            }
+            &.editable:hover::after {
+                background-color: rgba(0, 0, 0, 0.35);
+            }
+            &.editable:hover .camera {
+                opacity: 1;
+            }
+        }
+        .avatar-input {
+            display: none;
         }
     }
     .change {
