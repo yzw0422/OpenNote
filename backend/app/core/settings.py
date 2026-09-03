@@ -51,7 +51,7 @@ class Settings(BaseSettings):
 
     # MySQL
     MYSQL_USER: str = "root"
-    MYSQL_PASSWORD: str = ""
+    MYSQL_PASSWORD: str = "20060422"
     MYSQL_HOST: str = "localhost"
     MYSQL_PORT: int = 3306
     MYSQL_DATABASE: str = "chat_history"
