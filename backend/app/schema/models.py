@@ -126,7 +126,7 @@ class NoteResponse(BaseModel):
     tags: list[str] | None = None
     category: str | None = None
     is_pinned: bool = False
-    crawled_at: str | None = None
+    created_at: str | None = None
     updated_at: str | None = None
 
 class NoteListResponse(BaseModel):
@@ -161,7 +161,13 @@ class BatchCategoryRequest(BaseModel):
     """批量分类请求模型"""
     ids: list[str]
     category:str
-
+class NoteUpdate(BaseModel):
+    """更新笔记请求模型（所有字段可选）"""
+    title: str | None = None
+    content: str | None = None
+    category: str | None = None
+    tags: list[str] | None = None
+    is_pinned: bool | None = None
 class NoteTemplateCreate(BaseModel):
     """创建笔记模板请求模型"""
     name: str

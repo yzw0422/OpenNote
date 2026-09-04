@@ -11,7 +11,7 @@ class Note(Base):
     title : Mapped[str] = mapped_column(String(255),nullable=False,comment="笔记标题")
     content : Mapped[str] = mapped_column(Text, nullable=False,comment="Markdown原文")
 
-    tags : Mapped[str] = mapped_column(JSON, name="tags",nullable=False,comment='标签列表 ["AI", "FastAPI"]')
+    tags : Mapped[list[str]] = mapped_column(JSON, name="tags",nullable=False,comment='标签列表 ["AI", "FastAPI"]')
 
     category : Mapped[str] = mapped_column(String(32),comment="分类 work/study/life/project")
 
