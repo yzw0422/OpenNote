@@ -35,3 +35,4 @@ class _BackgroundInitManager:
         self.vision_model = None
         self.note_service = None
         self.reorder_service = None
+init_manager = _BackgroundInitManager()
