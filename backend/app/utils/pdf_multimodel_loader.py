@@ -262,7 +262,7 @@ async def pdf_multimodel_loader(file_path:str,md5:str,user_id:str)->list[Documen
     return documents
 
 
-def pdf_multimodal_loader_sync(file_path: str, md5: str, user_id: str) -> list[Document]:
+def pdf_multimodel_loader_sync(file_path: str, md5: str, user_id: str) -> list[Document]:
     """
     多模态 PDF 加载器（同步版）。
     逻辑与异步版完全一致，区别仅在于视觉模型调用使用 ThreadPoolExecutor 而非 asyncio.gather。
