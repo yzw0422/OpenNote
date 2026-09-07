@@ -6,13 +6,18 @@ const router = createRouter({
     {
       path: '/login',
       name: 'login',
-      component: () => import('@/views/PlaceholderView.vue'),
+      component: () => import('@/views/Login.vue'),
       props: { title: '登录' },
+    },
+    {
+      path: '/register',
+      name: 'register',
+      component: () => import('@/views/Register.vue'),
     },
     {
       path: '/',
       component: () => import('@/layout/index.vue'),
-      redirect: '/dashboard',
+      redirect: '/notes',
       children: [
         { path: 'dashboard', name: 'dashboard', component: () => import('@/views/PlaceholderView.vue'), props: { title: '仪表盘' } },
         { path: 'notes', name: 'notes', component: () => import('@/views/PlaceholderView.vue'), props: { title: '笔记' } },
