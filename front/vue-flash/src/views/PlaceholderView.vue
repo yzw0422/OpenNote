@@ -1,14 +1,18 @@
 <!-- 临时跳转组件 -->
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+
 defineProps<{
-  title: string
+  titleKey: string
 }>()
+
+const { t } = useI18n()
 </script>
 
 <template>
   <div class="placeholder">
-    <h2>{{ title }}</h2>
-    <p>页面开发中…</p>
+    <h2>{{ t(titleKey) }}</h2>
+    <p>{{ t('page.developing') }}</p>
   </div>
 </template>
 
@@ -18,10 +22,11 @@ defineProps<{
 }
 
 .placeholder h2 {
+  color: var(--text-primary);
   margin: 0 0 8px;
 }
 
 .placeholder p {
-  color: #888;
+  color: var(--text-muted);
 }
 </style>
