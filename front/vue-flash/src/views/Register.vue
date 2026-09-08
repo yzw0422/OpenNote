@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import eyeVisible from '../assets/loginicon/ic_public_password_visible.svg'
 import eyeInvisible from '../assets/loginicon/ic_public_password_invisible.svg'
 
@@ -17,6 +18,7 @@ const showPassword = ref(false)
 const showConfirmPassword = ref(false)
 /** 路由实例，用于注册成功后跳转登录页 */
 const router = useRouter()
+const { t } = useI18n()
 
 /* ============ 校验规则 ============ */
 /** 校验邮箱：@qq.com 需为 5-11 位数字 QQ 号，其它邮箱本地名至少 2 个字符 */
@@ -42,42 +44,42 @@ function goLogin() {
 /** 点击“注册”：逐项校验表单，通过后给出提示并跳转登录页 */
 function handleSubmit() {
   if (!username.value.trim()) {
-    alert('请输入用户名')
+    alert(t('login.enterUsername'))
     return
   }
   if (!email.value.trim()) {
-    alert('请输入邮箱')
+    alert(t('register.enterEmail'))
     return
   }
   if (!isValidEmail(email.value)) {
-    alert('邮箱格式不正确')
+    alert(t('register.invalidEmail'))
     return
   }
   if (!phone.value.trim()) {
-    alert('请输入手机号')
+    alert(t('register.enterPhone'))
     return
   }
   if (!isValidPhone(phone.value)) {
-    alert('手机号格式不正确')
+    alert(t('register.invalidPhone'))
     return
   }
   if (!password.value) {
-    alert('请输入密码')
+    alert(t('placeholder.password'))
     return
   }
   if (password.value.length < 6 || password.value.length > 20) {
-    alert('密码长度需为 6-20 位')
+    alert(t('register.passwordLength'))
     return
   }
   if (!confirmPassword.value) {
-    alert('请再次输入密码')
+    alert(t('register.enterConfirmPassword'))
     return
   }
   if (password.value !== confirmPassword.value) {
-    alert('两次输入的密码不一致')
+    alert(t('register.passwordMismatch'))
     return
   }
-  alert('注册成功，请登录')
+  alert(t('register.success'))
   router.push('/login')
 }
 </script>
@@ -87,59 +89,58 @@ function handleSubmit() {
     <div class="all">
         <!-- 居中的注册卡片 -->
         <div class="card">
-            <h1>注册</h1>
-            <p class="subtitle">注册</p>
+            <h1>{{ t('register.title') }}</h1>
             <!-- 注册表单：提交时走 handleSubmit -->
             <form class="form" novalidate @submit.prevent="handleSubmit">
                 <!-- 用户名输入 -->
                 <div class="field">
-                    <label for="register-username">用户名</label>
+                    <label for="register-username">{{ t('common.username') }}</label>
                     <input
                         id="register-username"
                         v-model.trim="username"
                         type="text"
-                        placeholder="请输入用户名"
+                        :placeholder="t('placeholder.username')"
                         maxlength="20"
                     >
                 </div>
                 <!-- 邮箱输入 -->
                 <div class="field">
-                    <label for="register-email">邮箱</label>
+                    <label for="register-email">{{ t('common.email') }}</label>
                     <input
                         id="register-email"
                         v-model.trim="email"
                         type="text"
-                        placeholder="请输入邮箱"
+                        :placeholder="t('placeholder.email')"
                         maxlength="50"
                     >
                 </div>
                 <!-- 手机号输入 -->
                 <div class="field">
-                    <label for="register-phone">手机号</label>
+                    <label for="register-phone">{{ t('common.phone') }}</label>
                     <input
                         id="register-phone"
                         v-model.trim="phone"
                         type="text"
                         inputmode="numeric"
-                        placeholder="请输入手机号"
+                        :placeholder="t('placeholder.phone')"
                         maxlength="11"
                     >
                 </div>
                 <!-- 密码输入：明文/密文由 showPassword 切换 -->
                 <div class="field">
-                    <label for="register-password">密码</label>
+                    <label for="register-password">{{ t('common.password') }}</label>
                     <div class="pwd">
                         <input
                             id="register-password"
                             v-model="password"
                             :type="showPassword ? 'text' : 'password'"
-                            placeholder="请输入密码"
+                            :placeholder="t('placeholder.password')"
                             maxlength="20"
                         >
                         <button
                             type="button"
                             class="eye"
-                            aria-label="切换密码可见性"
+                            :aria-label="t('login.showPassword')"
                             @click="showPassword = !showPassword"
                         >
                             <img :src="showPassword ? eyeInvisible : eyeVisible" alt="">
@@ -148,29 +149,29 @@ function handleSubmit() {
                 </div>
                 <!-- 确认密码输入：明文/密文由 showConfirmPassword 切换 -->
                 <div class="field">
-                    <label for="register-confirm">确认密码</label>
+                    <label for="register-confirm">{{ t('common.confirmPassword') }}</label>
                     <div class="pwd">
                         <input
                             id="register-confirm"
                             v-model="confirmPassword"
                             :type="showConfirmPassword ? 'text' : 'password'"
-                            placeholder="请再次输入密码"
+                            :placeholder="t('placeholder.confirmPassword')"
                             maxlength="20"
                         >
                         <button
                             type="button"
                             class="eye"
-                            aria-label="切换确认密码可见性"
+                            :aria-label="t('login.hidePassword')"
                             @click="showConfirmPassword = !showConfirmPassword"
                         >
                             <img :src="showConfirmPassword ? eyeInvisible : eyeVisible" alt="">
                         </button>
                     </div>
                 </div>
-                <button type="submit" class="submit-btn">注册</button>
+                <button type="submit" class="submit-btn">{{ t('register.submit') }}</button>
             </form>
             <!-- 已有账号的用户跳转登录入口 -->
-            <p class="footer">已有账号？<a href="#" @click.prevent="goLogin">登录</a></p>
+            <p class="footer">{{ t('register.existingAccount') }}<a href="#" @click.prevent="goLogin">{{ t('register.login') }}</a></p>
         </div>
     </div>
 </template>
@@ -180,14 +181,13 @@ function handleSubmit() {
 .all {
     width: 100%;
     min-height: 100vh;
-    background-color: #faf9f4;
     display: flex;
     align-items: center;
     justify-content: center;
     padding: 32px 0;
     box-sizing: border-box;
 }
-/* 居中的注册卡片：白底圆角，纵向 flex 排布 */
+/* 居中的注册卡片，纵向 flex 排布 */
 .card {
     width: 448px;
     border-radius: 12px;
@@ -202,17 +202,9 @@ function handleSubmit() {
         font-family: 'Noto Serif SC';
         font-size: 32px;
         font-weight: 600;
-        color: #111;
+        color: var(--text-primary);
         line-height: 44px;
         margin: 0;
-    }
-    /* “注册”副标题 */
-    .subtitle {
-        font-family: 'Noto Sans SC';
-        font-size: 15px;
-        line-height: 22px;
-        color: #787774;
-        margin: 8px 0 24px;
     }
     /* 表单容器：纵向排列，表单项间距 14px */
     .form {
@@ -220,6 +212,7 @@ function handleSubmit() {
         display: flex;
         flex-direction: column;
         gap: 14px;
+        margin-top: 24px;
 
         /* 单个表单项：标签在上，输入框在下 */
         .field {
@@ -231,27 +224,27 @@ function handleSubmit() {
                 font-family: 'Noto Sans SC';
                 font-size: 14px;
                 line-height: 20px;
-                color: #111;
+                color: var(--text-primary);
             }
             /* 通用输入框样式 */
             input {
                 width: 100%;
                 height: 40px;
                 box-sizing: border-box;
-                background-color: #fff;
-                border: 1px solid #eaeaea;
+                background-color: var(--bg-card);
+                border: 1px solid var(--border-color);
                 border-radius: 8px;
                 font-size: 15px;
-                color: #111;
+                color: var(--text-primary);
                 padding: 0 12px;
                 outline: none;
                 transition: border-color 0.2s;
                 &::placeholder {
-                    color: #b8b6b0;
+                    color: var(--text-placeholder);
                 }
                 /* 聚焦时边框高亮 */
                 &:focus {
-                    border-color: #1f6c9f;
+                    border-color: var(--accent);
                 }
             }
             /* 密码框容器：相对定位以安放“显示/隐藏”按钮 */
@@ -275,12 +268,12 @@ function handleSubmit() {
                         height: 18px;
                         flex-shrink: 0;
                         object-fit: contain;
-                        filter: brightness(0) invert(0.47);
+                        filter: var(--icon-secondary);
                         pointer-events: none;
                     }
                     &:hover {
                         img {
-                            filter: brightness(0) invert(0);
+                            filter: var(--icon-text);
                         }
                     }
                 }
@@ -295,17 +288,17 @@ function handleSubmit() {
             width: 100%;
             height: 44px;
             margin-top: 8px;
-            background-color: #1f6c9f;
+            background-color: var(--accent);
             border: none;
             border-radius: 8px;
-            color: #fff;
+            color: var(--text-on-accent);
             font-family: 'Noto Sans SC';
             font-size: 16px;
             line-height: 24px;
             cursor: pointer;
             transition: background-color 0.2s;
             &:hover {
-                background-color: #1d4ed8;
+                background-color: var(--accent-strong);
             }
         }
     }
@@ -314,14 +307,14 @@ function handleSubmit() {
         font-family: 'Noto Sans SC';
         font-size: 14px;
         line-height: 20px;
-        color: #787774;
+        color: var(--text-secondary);
         margin: 24px 0 0;
         /* “登录”链接 */
         a {
-            color: #1f6c9f;
+            color: var(--accent);
             text-decoration: none;
             &:hover {
-                color: #1d4ed8;
+                color: var(--accent-strong);
                 text-decoration: underline;
             }
         }

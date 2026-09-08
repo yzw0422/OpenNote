@@ -1,13 +1,18 @@
 <!-- 该组件用于显示个人信息页面 -->
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import defaultAvatar from '../assets/logo.svg'
 import iconCamera from '../assets/personalinfoicon/ic_public_camera.svg'
 
+const { t } = useI18n()
+
 /* ============ 类型定义 ============ */
-/** 个人信息字段：label 为显示名称，value 为字段值 */
+/** 个人信息字段：key 为稳定标识，label 由 i18n 渲染 */
+type FieldKey = 'username' | 'email' | 'phone' | 'gender' | 'bio'
+
 interface ProfileField {
-  label: string
+  key: FieldKey
   value: string
 }
 
@@ -17,12 +22,20 @@ const isEditing = ref(false)
 
 /* ============ 常量配置 ============ */
 /** 可编辑为输入框的字段（性别单独渲染为单选按钮） */
-const editableLabels = ['用户名', '邮箱', '电话', '个人简介']
+const editableKeys: FieldKey[] = ['username', 'email', 'phone', 'bio']
 /** 各输入框的最大字符长度限制 */
 const maxLengths: Record<string, number> = {
-  用户名: 10,
-  电话: 11,
-  个人简介: 20,
+  username: 10,
+  phone: 11,
+  bio: 20,
+}
+/** 旧版本用中文字段名作为 key 时的映射，便于迁移 localStorage 数据 */
+const legacyLabelToKey: Record<string, FieldKey> = {
+  用户名: 'username',
+  邮箱: 'email',
+  电话: 'phone',
+  性别: 'gender',
+  个人简介: 'bio',
 }
 /** localStorage 存储键名 */
 const STORAGE_KEY = 'personal-info'
@@ -32,12 +45,21 @@ const AVATAR_KEY = 'personal-avatar'
 /* ============ 个人信息数据 ============ */
 /** 响应式的个人信息数据，初始值用 '-' 表示暂无 */
 const profileFields = reactive<ProfileField[]>([
-  { label: '用户名', value: '-' },
-  { label: '邮箱', value: '-' },
-  { label: '电话', value: '-' },
-  { label: '性别', value: '-' },
-  { label: '个人简介', value: '-' },
+  { key: 'username', value: '-' },
+  { key: 'email', value: '-' },
+  { key: 'phone', value: '-' },
+  { key: 'gender', value: '-' },
+  { key: 'bio', value: '-' },
 ])
+
+/** 字段 key 对应的翻译 key（common 命名空间） */
+const fieldLabelKeys: Record<FieldKey, string> = {
+  username: 'common.username',
+  email: 'common.email',
+  phone: 'common.phone',
+  gender: 'common.gender',
+  bio: 'common.bio',
+}
 
 /* ============ 头像状态 ============ */
 /** 头像图片（压缩后的 base64 data URL），为空时显示默认 logo */
@@ -46,18 +68,18 @@ const avatarDataUrl = ref('')
 const avatarInput = ref<HTMLInputElement | null>(null)
 
 /* ============ 工具函数 ============ */
-/** 校验邮箱：@qq.com 需为 5-11 位数字 QQ 号，其它邮箱本地名至少 2 个字符 */
-function isValidEmail(email: string) {
-  const value = email.trim().toLowerCase()
-  if (value.endsWith('@qq.com')) {
-    return /^[1-9]\d{4,10}@qq\.com$/.test(value)
-  }
-  return /^[\w.+-]{2,}@[\w-]+(\.[\w-]+)+$/.test(value)
+/** 根据字段 key 取字段的去除首尾空格后的值 */
+function getFieldValue(key: FieldKey) {
+  return profileFields.find((field) => field.key === key)!.value.trim()
 }
 
-/** 根据字段名取字段的去除首尾空格后的值 */
-function getFieldValue(label: string) {
-  return profileFields.find((field) => field.label === label)!.value.trim()
+/** 渲染字段值（性别以 code 存储，需翻译；其余字段为空时显示 '-'） */
+function displayValue(field: ProfileField) {
+  if (field.key === 'gender') {
+    if (field.value === 'male') return t('common.male')
+    if (field.value === 'female') return t('common.female')
+  }
+  return field.value || '-'
 }
 
 /* ============ 本地存储持久化 ============ */
@@ -65,18 +87,20 @@ function getFieldValue(label: string) {
 function saveToStorage() {
   localStorage.setItem(
     STORAGE_KEY,
-    JSON.stringify(profileFields.map((field) => ({ label: field.label, value: field.value }))),
+    JSON.stringify(profileFields.map((field) => ({ key: field.key, value: field.value }))),
   )
 }
 
-/** 从 localStorage 读取并回填个人信息 */
+/** 从 localStorage 读取并回填个人信息（兼容旧版以中文为 key 的数据） */
 function loadFromStorage() {
   const raw = localStorage.getItem(STORAGE_KEY)
   if (!raw) return
   try {
-    const saved = JSON.parse(raw) as { label: string; value: string }[]
+    const saved = JSON.parse(raw) as { key?: string; label?: string; value: string }[]
     profileFields.forEach((field) => {
-      const match = saved.find((item) => item.label === field.label)
+      const match = saved.find(
+        (item) => item.key === field.key || legacyLabelToKey[item.label ?? ''] === field.key,
+      )
       if (match) field.value = match.value
     })
   } catch {
@@ -132,11 +156,11 @@ async function onPickAvatar(event: Event) {
   input.value = ''
   if (!file) return
   if (!file.type.startsWith('image/')) {
-    alert('请选择图片文件')
+    alert(t('profile.notImage'))
     return
   }
   if (file.size > 5 * 1024 * 1024) {
-    alert('图片大小不能超过 5MB')
+    alert(t('profile.imageTooLarge'))
     return
   }
   try {
@@ -144,7 +168,7 @@ async function onPickAvatar(event: Event) {
     avatarDataUrl.value = await cropAndCompress(raw, 256)
     localStorage.setItem(AVATAR_KEY, avatarDataUrl.value)
   } catch {
-    alert('头像上传失败')
+    alert(t('profile.uploadFailed'))
   }
 }
 
@@ -153,11 +177,11 @@ async function onPickAvatar(event: Event) {
 let snapshot: Record<string, string> = {}
 
 /** 点击“编辑”：记录快照并进入编辑态 */
-/* 查找profileFields各个信息，如果有-，那就清空value。 */
+/* 查找 profileFields 各个信息，如果有 '-'，那就清空 value。 */
 function startEdit() {
   snapshot = {}
   profileFields.forEach((field) => {
-    snapshot[field.label] = field.value
+    snapshot[field.key] = field.value
     if (field.value === '-') field.value = ''
   })
   isEditing.value = true
@@ -167,27 +191,27 @@ function startEdit() {
 function cancelEdit() {
   isEditing.value = false
   profileFields.forEach((field) => {
-    const original = snapshot[field.label]
+    const original = snapshot[field.key]
     if (original !== undefined) field.value = original
   })
 }
 
 /** 点击“保存”：校验字段 → 去除空格/空值占位 → 持久化并退出编辑态 */
 function saveEdit() {
-  const email = getFieldValue('邮箱')
-  const phone = getFieldValue('电话')
+  const email = getFieldValue('email')
+  const phone = getFieldValue('phone')
 
-  if (email && !isValidEmail(email)) {
-    alert('邮箱格式不正确')
+  if (email && !/^[\w.+-]+@[\w-]+(\.[\w-]+)+$/.test(email)) {
+    alert(t('profile.emailInvalid'))
     return
   }
   if (phone && !/^1\d{10}$/.test(phone)) {
-    alert('电话格式不正确')
+    alert(t('profile.phoneInvalid'))
     return
   }
 
   profileFields.forEach((field) => {
-    if (editableLabels.includes(field.label)) field.value = field.value.trim()
+    if (editableKeys.includes(field.key)) field.value = field.value.trim()
     if (field.value === '') field.value = '-'
   })
   saveToStorage()
@@ -201,60 +225,68 @@ loadAvatar()
 
 <template>
     <div class="personal">
-      <h1>个人信息
-        <button v-if="!isEditing" class="edit" @click="startEdit">编辑</button>
+      <h1>{{ t('profile.title') }}
+        <button v-if="!isEditing" class="edit" @click="startEdit">{{ t('profile.edit') }}</button>
         <span v-else class="edit-group">
-            <button class="edit" @click="cancelEdit"><img src="../assets/personalinfoicon/ic_public_cancel.svg">取消</button>
-            <button class="edit save" @click="saveEdit"><img src="../assets/personalinfoicon/ic_public_save.svg">保存</button>
+            <button class="edit" @click="cancelEdit"><img src="../assets/personalinfoicon/ic_public_cancel.svg">{{ t('profile.cancel') }}</button>
+            <button class="edit save" @click="saveEdit"><img src="../assets/personalinfoicon/ic_public_save.svg">{{ t('profile.save') }}</button>
         </span>
       </h1>
       <div class="content" :class="{ editing: isEditing }">
         <div class="photo">
-            <span class="avatar" :class="{ editable: isEditing }" title="更换头像" @click="isEditing && avatarInput?.click()">
-                <img :src="avatarDataUrl || defaultAvatar" alt="头像">
-                <img class="camera" :src="iconCamera" alt="更换头像">
+            <span class="avatar" :class="{ editable: isEditing }" :title="t('profile.changeAvatar')" @click="isEditing && avatarInput?.click()">
+                <img :src="avatarDataUrl || defaultAvatar" :alt="t('profile.avatarAlt')">
+                <img class="camera" :src="iconCamera" :alt="t('profile.changeAvatar')">
             </span>
             <input ref="avatarInput" type="file" accept="image/*" class="avatar-input" @change="onPickAvatar">
         </div>
-        <div v-for="field in profileFields" :key="field.label" class="field">
-            <span class="label">{{ field.label }}</span>
-            <input v-if="isEditing && editableLabels.includes(field.label)" v-model="field.value" class="value-input" :maxlength="maxLengths[field.label]" :inputmode="field.label === '电话' ? 'numeric' : undefined">
-            <div v-else-if="isEditing && field.label === '性别'" class="gender">
-                <label><input type="radio" v-model="field.value" value="男">男</label>
-                <label><input type="radio" v-model="field.value" value="女">女</label>
+        <div v-for="field in profileFields" :key="field.key" class="field">
+            <span class="label">{{ t(fieldLabelKeys[field.key]) }}</span>
+            <input
+                v-if="isEditing && editableKeys.includes(field.key)"
+                v-model="field.value"
+                class="value-input"
+                :maxlength="maxLengths[field.key]"
+                :inputmode="field.key === 'phone' ? 'numeric' : undefined"
+            >
+            <div v-else-if="isEditing && field.key === 'gender'" class="gender">
+                <label><input type="radio" v-model="field.value" value="male">{{ t('common.male') }}</label>
+                <label><input type="radio" v-model="field.value" value="female">{{ t('common.female') }}</label>
             </div>
-            <span v-else class="value">{{ field.value }}</span>
+            <span v-else class="value">{{ displayValue(field) }}</span>
         </div>
       </div>
-      <button class="change"><img src="../assets/layoutasideicon/ic_public_lock.svg">修改密码</button>
+      <button class="change"><img src="../assets/layoutasideicon/ic_public_lock.svg">{{ t('profile.changePassword') }}</button>
     </div>
 </template>
 
 <style scoped lang="scss">
 .personal {
-    width:672px;
-    height:523px;
-    margin-left:422px;
-    margin-top:32px;
+    width: 672px;
+    box-sizing: border-box;
+    margin-left: 422px;
+    margin-top: 32px;
     h1 {
         font-family: Noto Serif SC;
         font-size: 24px;
         font-weight: 500;
+        color: var(--text-primary);
+        margin: 0;
         .edit {
             margin-left: 460px;
-            border-color:#eaeaea;
-            border-radius:8px;
-            border-style:solid;
-            border-width:0.666667px;
-            color:#787774;
-            font-size:14px;
-            line-height:20px;
-            padding:8px 16px;
-            text-align:center;
-            background-color: #faf9f4;
+            border-color: var(--border-color);
+            border-radius: 8px;
+            border-style: solid;
+            border-width: 0.666667px;
+            color: var(--text-secondary);
+            font-size: 14px;
+            line-height: 20px;
+            padding: 8px 16px;
+            text-align: center;
+            background-color: var(--bg-card);
             cursor: pointer;
             &:hover {
-                background-color: #f0f0f0;
+                background-color: var(--bg-hover);
             }
         }
         .edit-group {
@@ -275,29 +307,31 @@ loadAvatar()
                 }
             }
             .save {
-                background-color: #1f6c9f;
-                border-color: #1f6c9f;
-                color: #fff;
+                background-color: var(--accent);
+                border-color: var(--accent);
+                color: var(--text-on-accent);
                 img {
-                    filter: brightness(0) invert(1);
+                    filter: var(--icon-inverse);
                 }
                 &:hover {
-                    background-color: #1d4ed8;
+                    background-color: var(--accent-strong);
                 }
             }
         }
     }
     .content {
-        width:624px;
-        height:400px;
-        background-color: #fff;
-        border-color:#eaeaea;
-        border-radius:12px;
-        border-style:solid;
-        border-width:0.666667px;
-        color:#111;
-        padding:24px;
-        margin-top:20px;
+        width: 624px;
+        height: 400px;
+        background-color: var(--bg-card);
+        border-color: var(--border-color);
+        border-radius: 12px;
+        border-style: solid;
+        border-width: 0.666667px;
+        color: var(--text-primary);
+        padding: 24px;
+        margin-top: 20px;
+        box-sizing: border-box;
+        overflow: hidden;
         &.editing {
             height: 440px;
         }
@@ -308,29 +342,28 @@ loadAvatar()
         display: flex;
         align-items: center;
         justify-content: space-between;
-        border-top: 1px solid #eaeaea;
+        border-top: 1px solid var(--border-color);
         .label {
             width: 80px;
             font-size: 14px;
-            color: #787774;
+            color: var(--text-secondary);
         }
         .value {
             font-size: 15px;
-            color: #111;
+            color: var(--text-primary);
         }
         .value-input {
             width: 200px;
             box-sizing: border-box;
-            border: 1px solid #eaeaea;
+            border: 2px solid var(--border-color);
             border-radius: 8px;
-            border-width:2px;
-            background-color: #f7f6f3;
+            background-color: var(--bg-soft);
             font-size: 15px;
-            color: #111;
+            color: var(--text-primary);
             padding: 6px 12px;
             outline: none;
             &:focus {
-                border-color: #1f6c9f;
+                border-color: var(--accent);
             }
         }
         .gender {
@@ -342,20 +375,20 @@ loadAvatar()
                 align-items: center;
                 gap: 6px;
                 font-size: 15px;
-                color: #111;
+                color: var(--text-primary);
                 cursor: pointer;
             }
             input[type='radio'] {
                 width: 16px;
                 height: 16px;
                 margin: 0;
-                accent-color: #1f6c9f;
+                accent-color: var(--accent);
                 cursor: pointer;
             }
         }
     }
     .photo {
-        width:100%;
+        width: 100%;
         padding: 0 0 16px;
         margin-bottom: 16px;
         .avatar {
@@ -365,8 +398,8 @@ loadAvatar()
             height: 64px;
             border-radius: 50%;
             overflow: hidden;
-            border: 1px solid #eaeaea;
-            background-color: #faf9f4;
+            border: 1px solid var(--border-color);
+            background-color: var(--bg-soft);
             &.editable {
                 cursor: pointer;
             }
@@ -382,7 +415,7 @@ loadAvatar()
                 transform: translate(-50%, -50%);
                 width: 24px;
                 height: 24px;
-                filter: brightness(0) invert(1);
+                filter: var(--icon-inverse);
                 opacity: 0;
                 transition: opacity 0.2s;
                 pointer-events: none;
@@ -407,32 +440,32 @@ loadAvatar()
         }
     }
     .change {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 6px;
-            border-color:#eaeaea;
-            border-radius:8px;
-            border-style:solid;
-            border-width:0.666667px;
-            color:#787774;
-            font-size:14px;
-            line-height:20px;
-            padding:8px 16px;
-            text-align:center;
-            background-color: #faf9f4;
-            cursor: pointer;
-            margin-top: 25px;
-            &:hover {
-                background-color: #f0f0f0;
-            }
-            img {
-                width:16px;
-                height:16px;
-                flex-shrink: 0;
-                object-fit: contain;
-                filter: brightness(0) invert(0.47);
-            }
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        border-color: var(--border-color);
+        border-radius: 8px;
+        border-style: solid;
+        border-width: 0.666667px;
+        color: var(--text-secondary);
+        font-size: 14px;
+        line-height: 20px;
+        padding: 8px 16px;
+        text-align: center;
+        background-color: var(--bg-card);
+        cursor: pointer;
+        margin-top: 25px;
+        &:hover {
+            background-color: var(--bg-hover);
+        }
+        img {
+            width: 16px;
+            height: 16px;
+            flex-shrink: 0;
+            object-fit: contain;
+            filter: var(--icon-secondary);
+        }
     }
 }
 </style>
