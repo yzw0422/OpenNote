@@ -1,53 +1,92 @@
-/* color palette from <https://github.com/vuejs/theme> */
+/* =========================================================
+   语义化颜色令牌（design tokens）
+   浅色主题默认；深色主题通过 <html class="dark"> 整体切换。
+   ========================================================= */
 :root {
-  --vt-c-white: #ffffff;
-  --vt-c-white-soft: #f8f8f8;
-  --vt-c-white-mute: #f2f2f2;
+  color-scheme: light;
 
-  --vt-c-black: #181818;
-  --vt-c-black-soft: #222222;
-  --vt-c-black-mute: #282828;
+  /* 表面色 */
+  --bg-page: #faf9f4;
+  --bg-card: #ffffff;
+  --bg-aside: #ffffff;
+  --bg-soft: #f7f6f3;
+  --bg-hover: #f0f0f0;
+  --bg-hover-strong: #e0e0e0;
 
-  --vt-c-indigo: #2c3e50;
+  /* 文字色 */
+  --text-primary: #111111;
+  --text-secondary: #787774;
+  --text-muted: #757575;
+  --text-placeholder: #b8b6b0;
+  --text-on-accent: #ffffff;
 
-  --vt-c-divider-light-1: rgba(60, 60, 60, 0.29);
-  --vt-c-divider-light-2: rgba(60, 60, 60, 0.12);
-  --vt-c-divider-dark-1: rgba(84, 84, 84, 0.65);
-  --vt-c-divider-dark-2: rgba(84, 84, 84, 0.48);
+  /* 边框 */
+  --border-color: #eaeaea;
 
-  --vt-c-text-light-1: var(--vt-c-indigo);
-  --vt-c-text-light-2: rgba(60, 60, 60, 0.66);
-  --vt-c-text-dark-1: var(--vt-c-white);
-  --vt-c-text-dark-2: rgba(235, 235, 235, 0.64);
+  /* 强调色 */
+  --accent: #1f6c9f;
+  --accent-strong: #1d4ed8;
+  --accent-bright: #409eff;
+  --accent-soft: #e1f3fe;
+  --accent-active-bg: rgba(64, 158, 255, 0.15);
+
+  /* 开关等控件 */
+  --switch-track: #d9d9d9;
+  --switch-knob: #ffffff;
+  --switch-track-on: #409eff;
+
+  /* 语义色 */
+  --danger: #f56c6c;
+
+  /* 图标滤镜（SVG 常为黑色，通过 filter 染色） */
+  --icon-secondary: brightness(0) invert(0.47);
+  --icon-text: brightness(0) invert(0);
+  --icon-inverse: brightness(0) invert(1);
+  --icon-accent: brightness(0) saturate(100%) invert(54%) sepia(63%) saturate(3076%)
+    hue-rotate(180deg) brightness(97%) contrast(106%);
+  --icon-danger: brightness(0) saturate(100%) invert(58%) sepia(46%) saturate(3920%)
+    hue-rotate(338deg) brightness(91%) contrast(96%);
+
+  /* 折叠图标（深色下染白，浅色下保持原色） */
+  --collapse-icon: none;
+  --collapse-hover-bg: #f0f0f0;
 }
 
-/* semantic color variables for this project */
-:root {
-  --color-background: var(--vt-c-white);
-  --color-background-soft: var(--vt-c-white-soft);
-  --color-background-mute: var(--vt-c-white-mute);
+html.dark {
+  color-scheme: dark;
 
-  --color-border: var(--vt-c-divider-light-2);
-  --color-border-hover: var(--vt-c-divider-light-1);
+  --bg-page: #191919;
+  --bg-card: #202020;
+  --bg-aside: #1e1e1e;
+  --bg-soft: #272727;
+  --bg-hover: #2d2d2d;
+  --bg-hover-strong: #3a3a3a;
 
-  --color-heading: var(--vt-c-text-light-1);
-  --color-text: var(--vt-c-text-light-1);
+  --text-primary: #ececec;
+  --text-secondary: #a3a3a0;
+  --text-muted: #9b9b98;
+  --text-placeholder: #6f6f6c;
+  --text-on-accent: #ffffff;
 
-  --section-gap: 160px;
-}
+  --border-color: #353535;
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-background: var(--vt-c-black);
-    --color-background-soft: var(--vt-c-black-soft);
-    --color-background-mute: var(--vt-c-black-mute);
+  --accent: #4a93c9;
+  --accent-strong: #6aa9da;
+  --accent-bright: #5aaeff;
+  --accent-soft: #1b3a4f;
+  --accent-active-bg: rgba(64, 158, 255, 0.24);
 
-    --color-border: var(--vt-c-divider-dark-2);
-    --color-border-hover: var(--vt-c-divider-dark-1);
+  --switch-track: #4a4a4a;
+  --switch-knob: #ffffff;
+  --switch-track-on: #5aaeff;
 
-    --color-heading: var(--vt-c-text-dark-1);
-    --color-text: var(--vt-c-text-dark-2);
-  }
+  --danger: #ff6b6b;
+
+  --icon-secondary: brightness(0) invert(0.75);
+  --icon-text: brightness(0) invert(0.93);
+
+  --collapse-icon: brightness(0) invert(1);
+  --collapse-hover-bg: #3a3a3a;
 }
 
 *,
@@ -60,11 +99,11 @@
 
 body {
   min-height: 100vh;
-  color: var(--color-text);
-  background: var(--color-background);
+  color: var(--text-primary);
+  background: var(--bg-page);
   transition:
-    color 0.5s,
-    background-color 0.5s;
+    color 0.3s,
+    background-color 0.3s;
   line-height: 1.6;
   font-family:
     Inter,
@@ -78,6 +117,7 @@ body {
     'Fira Sans',
     'Droid Sans',
     'Helvetica Neue',
+    'Noto Sans SC',
     sans-serif;
   font-size: 15px;
   text-rendering: optimizeLegibility;
