@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { JWT_KEY } from '../utils/request'
 /* 导入相应侧边栏的图标 */
 import iconEdit from '../assets/layoutasideicon/ic_public_edit.svg'
@@ -15,28 +16,29 @@ import iconQuit from '../assets/layoutasideicon/ic_public_quit.svg'
 import iconContacts from '../assets/layoutasideicon/ic_public_contacts.svg'
 /* 定义item类型 */
 interface MenuItem {
-  label: string
+  labelKey: string
   to: string
   icon: string
   logout?: boolean
 }
 
 const mainMenus: MenuItem[] = [
-  { label: '笔记', to: '/notes', icon: iconEdit },
-  { label: 'AI对话', to: '/chat', icon: iconMessage },
-  { label: '会话管理', to: '/sessions', icon: iconList },
-  { label: '每日回顾', to: '/review', icon: iconTime },
-  { label: '知识库', to: '/knowledge', icon: iconFolder },
-  { label: '知识图谱', to: '/graph', icon: iconGraph },
+  { labelKey: 'menu.notes', to: '/notes', icon: iconEdit },
+  { labelKey: 'menu.chat', to: '/chat', icon: iconMessage },
+  { labelKey: 'menu.sessions', to: '/sessions', icon: iconList },
+  { labelKey: 'menu.review', to: '/review', icon: iconTime },
+  { labelKey: 'menu.knowledge', to: '/knowledge', icon: iconFolder },
+  { labelKey: 'menu.graph', to: '/graph', icon: iconGraph },
 ]
 
 const bottomMenus: MenuItem[] = [
-  { label: '个人信息', to: '/profile', icon: iconContacts },
-  { label: '设置', to: '/settings', icon: iconSettings },
-  { label: '关于我们', to: '/about', icon: iconDetail },
-  { label: '退出登录', to: '/login', icon: iconQuit, logout: true },
+  { labelKey: 'menu.profile', to: '/profile', icon: iconContacts },
+  { labelKey: 'menu.settings', to: '/settings', icon: iconSettings },
+  { labelKey: 'menu.about', to: '/about', icon: iconDetail },
+  { labelKey: 'menu.logout', to: '/login', icon: iconQuit, logout: true },
 ]
 
+const { t } = useI18n()
 const router = useRouter()
 /* 判断是否折叠 */
 const collapsed = ref(false)
@@ -51,26 +53,28 @@ const handleLogout = () => {
   <aside class="aside" :class="{ collapsed }">
     <!-- 云筏集标题 -->
     <div class="title">
-      <span class="title-text">云筏集</span>
-      <img src="../assets/layoutasideicon/collapse.svg" class="title-icon" alt="" @click="collapsed = !collapsed">
+      <span class="title-text">{{ t('brand') }}</span>
+      <button type="button" class="title-icon" aria-label="toggle" @click="collapsed = !collapsed">
+        <img src="../assets/layoutasideicon/collapse.svg" alt="">
+      </button>
     </div>
     <!-- 主菜单 -->
     <nav class="main-menus">
       <RouterLink v-for="item in mainMenus" :key="item.to" :to="item.to" class="menu-item">
         <img :src="item.icon" class="menu-icon" alt="">
-        <span>{{ item.label }}</span>
+        <span>{{ t(item.labelKey) }}</span>
       </RouterLink>
     </nav>
     <!-- 底部菜单 -->
     <div class="bottom-menus">
-      <template v-for="item in bottomMenus" :key="item.label">
+      <template v-for="item in bottomMenus" :key="item.labelKey">
         <RouterLink v-if="!item.logout" :to="item.to" class="menu-item">
           <img :src="item.icon" class="menu-icon" alt="">
-          <span>{{ item.label }}</span>
+          <span>{{ t(item.labelKey) }}</span>
         </RouterLink>
         <RouterLink v-else :to="item.to" class="menu-item logout" @click="handleLogout">
           <img :src="item.icon" class="menu-icon" alt="">
-          <span>{{ item.label }}</span>
+          <span>{{ t(item.labelKey) }}</span>
         </RouterLink>
       </template>
     </div>
@@ -83,6 +87,7 @@ const handleLogout = () => {
   height: 100vh;
   display: flex;
   flex-direction: column;
+  background-color: var(--bg-aside);
   transition: width 0.2s;
 }
 
@@ -97,25 +102,37 @@ const handleLogout = () => {
   padding: 20px;
   font-size: 24px;
   font-weight: 600;
-  color:black;
-  font-family:Noto Serif SC;
+  color: var(--text-primary);
+  font-family: Noto Serif SC;
   white-space: nowrap;
   overflow: hidden;
 }
 
-.title img {
+.title-icon {
+  margin-left: auto;
+  flex-shrink: 0;
   width: 20px;
   height: 20px;
-  margin-left: 120px;
-  flex-shrink: 0;
-  cursor: pointer;
+  padding: 0;
+  border: none;
+  background: transparent;
   border-radius: 6px;
-  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   transition: background 0.2s;
+
+  img {
+    width: 20px;
+    height: 20px;
+    pointer-events: none;
+    filter: var(--collapse-icon);
+  }
 }
 
-.title img:hover {
-  background: #e0e0e0;
+.title-icon:hover {
+  background: var(--collapse-hover-bg);
 }
 
 .aside.collapsed .title {
@@ -127,7 +144,7 @@ const handleLogout = () => {
   display: none;
 }
 
-.aside.collapsed .title img {
+.aside.collapsed .title-icon {
   margin-left: 0;
 }
 
@@ -153,7 +170,7 @@ const handleLogout = () => {
   flex-direction: column;
   gap: 4px;
   padding: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 1px solid var(--border-color);
 }
 
 .menu-item {
@@ -164,7 +181,7 @@ const handleLogout = () => {
   border: none;
   border-radius: 6px;
   font-size: 15px;
-  color: #757575;
+  color: var(--text-muted);
   background: transparent;
   text-decoration: none;
   text-align: left;
@@ -176,32 +193,32 @@ const handleLogout = () => {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
+  filter: var(--icon-text);
 }
 
 .menu-item:hover {
-  background: #e0e0e0;
-  color: #000;
+  background: var(--bg-hover-strong);
+  color: var(--text-primary);
 }
 
 .menu-item:hover .menu-icon {
-  filter: brightness(0) saturate(100%) invert(0%);
+  filter: var(--icon-text);
 }
 
 .logout:hover {
-  color: #f56c6c;
+  color: var(--danger);
 }
 
 .logout:hover .menu-icon {
-  filter: brightness(0) saturate(100%) invert(58%) sepia(46%) saturate(3920%) hue-rotate(338deg) brightness(91%) contrast(96%);
+  filter: var(--icon-danger);
 }
 
 .menu-item.router-link-active {
-  background: rgba(64, 158, 255, 0.15);
-  color: #409eff;
+  background: var(--accent-active-bg);
+  color: var(--accent-bright);
 }
 
 .menu-item.router-link-active .menu-icon {
-  filter: brightness(0) saturate(100%) invert(54%) sepia(63%) saturate(3076%) hue-rotate(180deg) brightness(97%) contrast(106%);
+  filter: var(--icon-accent);
 }
-
 </style>

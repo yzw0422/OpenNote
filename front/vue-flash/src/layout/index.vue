@@ -22,6 +22,6 @@ import layoutaside from './layoutaside.vue'
   flex: 1;
   min-width: 0;
   overflow: auto;
-  background: #faf9f4;
+  background: var(--bg-page);
 }
 </style>
