@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import eyeVisible from '../assets/loginicon/ic_public_password_visible.svg'
 import eyeInvisible from '../assets/loginicon/ic_public_password_invisible.svg'
 
@@ -14,6 +15,7 @@ const password = ref('')
 const showPassword = ref(false)
 /** 路由实例，用于登录成功后跳转首页 */
 const router = useRouter()
+const { t } = useI18n()
 
 /* ============ 登录相关操作 ============ */
 /** 点击“使用测试账号”：填入演示用账号密码，便于快速体验 */
@@ -30,11 +32,11 @@ function handleRegister() {
 /** 点击“登录”：先做非空校验，通过后跳转到应用首页 */
 function handleLogin() {
   if (!username.value.trim()) {
-    alert('请输入用户名')
+    alert(t('login.enterUsername'))
     return
   }
   if (!password.value) {
-    alert('请输入密码')
+    alert(t('login.enterPassword'))
     return
   }
   router.push('/')
@@ -46,37 +48,37 @@ function handleLogin() {
     <div class="all">
         <!-- 居中的登录卡片 -->
         <div class="card">
-            <h1>云筏集</h1>
-            <p class="subtitle">登录</p>
+            <h1>{{ t('brand') }}</h1>
+            <p class="subtitle">{{ t('login.title') }}</p>
             <!-- 登录表单：提交时走 handleLogin -->
             <form class="form" @submit.prevent="handleLogin">
                 <!-- 用户名输入 -->
                 <div class="field">
-                    <label for="login-username">用户名</label>
+                    <label for="login-username">{{ t('common.username') }}</label>
                     <input
                         id="login-username"
                         v-model.trim="username"
                         type="text"
-                        placeholder="请输入用户名"
+                        :placeholder="t('placeholder.username')"
                         maxlength="20"
                     >
                 </div>
                 <!-- 密码输入：明文/密文由 showPassword 切换 -->
                 <div class="field">
-                    <label for="login-password">密码</label>
+                    <label for="login-password">{{ t('common.password') }}</label>
                     <div class="pwd">
                         <input
                             id="login-password"
                             v-model="password"
                             :type="showPassword ? 'text' : 'password'"
-                            placeholder="请输入密码"
+                            :placeholder="t('placeholder.password')"
                             maxlength="20"
                         >
                         <button
                             type="button"
                             class="eye"
                             :class="{ on: showPassword }"
-                            :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+                            :aria-label="showPassword ? t('login.hidePassword') : t('login.showPassword')"
                             @click="showPassword = !showPassword"
                         >
                             <!-- 密码隐藏时显示“可见”眼睛图标，点击后切换为“不可见”图标 -->
@@ -84,12 +86,12 @@ function handleLogin() {
                         </button>
                     </div>
                 </div>
-                <button type="submit" class="login-btn">登录</button>
+                <button type="submit" class="login-btn">{{ t('login.submit') }}</button>
             </form>
             <!-- 快速填入测试账号 -->
-            <button type="button" class="test-btn" @click="useTestAccount">使用测试账号</button>
+            <button type="button" class="test-btn" @click="useTestAccount">{{ t('login.testAccount') }}</button>
             <!-- 未注册用户跳转注册入口 -->
-            <p class="footer">没有账号？<a href="#" @click.prevent="handleRegister">注册</a></p>
+            <p class="footer">{{ t('login.noAccount') }}<a href="#" @click.prevent="handleRegister">{{ t('login.register') }}</a></p>
         </div>
     </div>
 </template>
@@ -99,7 +101,6 @@ function handleLogin() {
 .all {
     width: 100%;
     min-height: 100vh;
-    background-color: #faf9f4;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -119,16 +120,16 @@ function handleLogin() {
         font-family: 'Noto Serif SC';
         font-size: 32px;
         font-weight: 600;
-        color: #111;
+        color: var(--text-primary);
         line-height: 44px;
         margin: 0;
     }
-    /* “登录”副标题 */
+    /* 登录副标题 */
     .subtitle {
         font-family: 'Noto Sans SC';
         font-size: 15px;
         line-height: 22px;
-        color: #787774;
+        color: var(--text-secondary);
         margin: 8px 0 24px;
     }
     /* 表单容器：纵向排列，表单项间距 16px */
@@ -148,27 +149,27 @@ function handleLogin() {
                 font-family: 'Noto Sans SC';
                 font-size: 14px;
                 line-height: 20px;
-                color: #111;
+                color: var(--text-primary);
             }
             /* 通用输入框样式 */
             input {
                 width: 100%;
                 height: 40px;
                 box-sizing: border-box;
-                background-color: #fff;
-                border: 1px solid #eaeaea;
+                background-color: var(--bg-card);
+                border: 1px solid var(--border-color);
                 border-radius: 8px;
                 font-size: 15px;
-                color: #111;
+                color: var(--text-primary);
                 padding: 0 12px;
                 outline: none;
                 transition: border-color 0.2s;
                 &::placeholder {
-                    color: #b8b6b0;
+                    color: var(--text-placeholder);
                 }
                 /* 聚焦时边框高亮 */
                 &:focus {
-                    border-color: #1f6c9f;
+                    border-color: var(--accent);
                 }
             }
             /* 密码框容器：相对定位以安放“显示/隐藏”按钮 */
@@ -192,12 +193,12 @@ function handleLogin() {
                         height: 18px;
                         flex-shrink: 0;
                         object-fit: contain;
-                        filter: brightness(0) invert(0.47);
+                        filter: var(--icon-secondary);
                         pointer-events: none;
                     }
                     &:hover {
                         img {
-                            filter: brightness(0) invert(0);
+                            filter: var(--icon-text);
                         }
                     }
                 }
@@ -212,17 +213,17 @@ function handleLogin() {
             width: 100%;
             height: 44px;
             margin-top: 8px;
-            background-color: #1f6c9f;
+            background-color: var(--accent);
             border: none;
             border-radius: 8px;
-            color: #fff;
+            color: var(--text-on-accent);
             font-family: 'Noto Sans SC';
             font-size: 16px;
             line-height: 24px;
             cursor: pointer;
             transition: background-color 0.2s;
             &:hover {
-                background-color: #1d4ed8;
+                background-color: var(--accent-strong);
             }
         }
     }
@@ -231,17 +232,17 @@ function handleLogin() {
         width: 100%;
         height: 40px;
         margin-top: 16px;
-        background-color: #faf9f4;
-        border: 0.666667px solid #eaeaea;
+        background-color: var(--bg-card);
+        border: 0.666667px solid var(--border-color);
         border-radius: 8px;
-        color: #787774;
+        color: var(--text-secondary);
         font-family: 'Noto Sans SC';
         font-size: 14px;
         line-height: 20px;
         cursor: pointer;
         &:hover {
-            background-color: #f0f0f0;
-            color: #111;
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
         }
     }
     /* 底部提示文案及注册链接 */
@@ -249,14 +250,14 @@ function handleLogin() {
         font-family: 'Noto Sans SC';
         font-size: 14px;
         line-height: 20px;
-        color: #787774;
+        color: var(--text-secondary);
         margin: 24px 0 0;
         /* “注册”链接 */
         a {
-            color: #1f6c9f;
+            color: var(--accent);
             text-decoration: none;
             &:hover {
-                color: #1d4ed8;
+                color: var(--accent-strong);
                 text-decoration: underline;
             }
         }
