@@ -19,7 +19,7 @@ const router = createRouter({
       redirect: '/notes',
       children: [
         { path: 'notes', name: 'notes', component: () => import('@/views/PlaceholderView.vue'), props: { titleKey: 'menu.notes' } },
-        { path: 'chat', name: 'chat', component: () => import('@/views/PlaceholderView.vue'), props: { titleKey: 'menu.chat' } },
+        { path: 'chat', name: 'chat', component: () => import('@/views/AIchat.vue') },
         { path: 'sessions', name: 'sessions', component: () => import('@/views/PlaceholderView.vue'), props: { titleKey: 'menu.sessions' } },
         { path: 'review', name: 'review', component: () => import('@/views/PlaceholderView.vue'), props: { titleKey: 'menu.review' } },
         { path: 'knowledge', name: 'knowledge', component: () => import('@/views/PlaceholderView.vue'), props: { titleKey: 'menu.knowledge' } },
