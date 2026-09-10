@@ -82,8 +82,8 @@ function useSuggestion(text: string) {
   box-sizing: border-box;
 
   img {
-    width: 44px;
-    height: 44px;
+    width: 35px;
+    height: 35px;
     object-fit: contain;
   }
 }
