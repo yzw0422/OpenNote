@@ -56,6 +56,17 @@ export default {
     passwordMismatch: '两次输入的密码不一致',
     passwordLength: '密码长度需为 6-20 位',
   },
+  password: {
+    title: '修改密码',
+    oldPassword: '原密码',
+    newPassword: '新密码',
+    confirmPassword: '确认新密码',
+    oldPlaceholder: '请输入原密码',
+    newPlaceholder: '请输入新密码',
+    confirmPlaceholder: '请再次输入新密码',
+    cancel: '取消',
+    submit: '修改密码',
+  },
   settings: {
     title: '设置',
     theme: '主题',
