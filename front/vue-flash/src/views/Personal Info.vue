@@ -4,8 +4,13 @@ import { reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import defaultAvatar from '../assets/logo.svg'
 import iconCamera from '../assets/personalinfoicon/ic_public_camera.svg'
+import ChangePassword from './Change password.vue'
 
 const { t } = useI18n()
+
+/* ============ 修改密码弹窗状态 ============ */
+/** 是否显示修改密码弹窗 */
+const showPasswordDialog = ref(false)
 
 /* ============ 类型定义 ============ */
 /** 个人信息字段：key 为稳定标识，label 由 i18n 渲染 */
@@ -256,7 +261,9 @@ loadAvatar()
             <span v-else class="value">{{ displayValue(field) }}</span>
         </div>
       </div>
-      <button class="change"><img src="../assets/layoutasideicon/ic_public_lock.svg">{{ t('profile.changePassword') }}</button>
+      <button class="change" @click="showPasswordDialog = true"><img src="../assets/layoutasideicon/ic_public_lock.svg">{{ t('profile.changePassword') }}</button>
+      <!-- 修改密码弹窗 -->
+      <ChangePassword v-if="showPasswordDialog" @close="showPasswordDialog = false" />
     </div>
 </template>
 
