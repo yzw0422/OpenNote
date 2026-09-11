@@ -56,6 +56,17 @@ export default {
     passwordMismatch: 'The two passwords do not match',
     passwordLength: 'Password must be 6-20 characters',
   },
+  password: {
+    title: 'Change Password',
+    oldPassword: 'Current Password',
+    newPassword: 'New Password',
+    confirmPassword: 'Confirm New Password',
+    oldPlaceholder: 'Please enter current password',
+    newPlaceholder: 'Please enter new password',
+    confirmPlaceholder: 'Please enter new password again',
+    cancel: 'Cancel',
+    submit: 'Change Password',
+  },
   settings: {
     title: 'Settings',
     theme: 'Theme',
