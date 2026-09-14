@@ -96,6 +96,15 @@ export default {
     canvasUnsupported: '浏览器不支持 canvas',
     imageLoadFailed: '图片加载失败',
   },
+  knowledge: {
+    title: '知识库管理',
+    dropTitle: '拖拽文件到此处，或点击选择',
+    dropHint: '支持 PDF、TXT、Markdown、Word、PPT 格式',
+    upload: '上传文档',
+    sectionTitle: '知识库管理',
+    empty: '还没有上传文档',
+    remove: '删除文档',
+  },
   about: {
     title: '关于我们',
     desc: '云筏集是一个智能笔记与知识管理平台，结合 AI 大模型与知识图谱能力，帮助你更好地记录、整理和回顾知识。',
