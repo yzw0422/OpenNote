@@ -96,6 +96,15 @@ export default {
     canvasUnsupported: 'Canvas is not supported by the browser',
     imageLoadFailed: 'Failed to load image',
   },
+  knowledge: {
+    title: 'Knowledge Base',
+    dropTitle: 'Drag files here, or click to select',
+    dropHint: 'Supports PDF, TXT, Markdown, Word, PPT formats',
+    upload: 'Upload Document',
+    sectionTitle: 'Knowledge Base',
+    empty: 'No documents uploaded yet',
+    remove: 'Delete document',
+  },
   about: {
     title: 'About Us',
     desc: 'Yunfa Notes is an intelligent note-taking and knowledge management platform that combines AI large language models with knowledge graphs, helping you record, organize and review knowledge better.',
