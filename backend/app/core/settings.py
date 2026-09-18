@@ -45,9 +45,9 @@ class Settings(BaseSettings):
     EMBED_MODEL_NAME: str | None = None
 
     # 联网搜索
-    WEB_SEARCH_ENABLED: bool = False
+    WEB_SEARCH_ENABLED: bool = True
     WEB_SEARCH_PROVIDER: str = ""
-    WEB_SEARCH_API_KEY: str = ""
+    WEB_SEARCH_API_KEY: str = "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"
 
     # MySQL
     MYSQL_USER: str = "root"
@@ -70,7 +70,8 @@ class Settings(BaseSettings):
     RERANKER_API_BASE_URL: str = ""
     RERANKER_API_KEY: str = ""
     RERANKER_MODEL: str = ""
-
+    # 调用多模态模型的批次
+    BATCH_SIZE: int = 5
     # 限流全局开关
     RATE_LIMIT_ENABLED: bool = True
 
