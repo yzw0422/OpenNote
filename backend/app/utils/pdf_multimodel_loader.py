@@ -20,10 +20,10 @@ from app.utils.vision_service import VisionService
 # - BATCH_LOW_RES: 使用低分辨率渲染页面图片（节省带宽和视觉模型的计算成本）
 
 
-_BATCH_SIZE = settings.BATCH_SIZE
-_DEDUP_ENABLED = settings.DEDUP_ENABLED
-_DEDUP_THRESHOLD = settings.DEDUP_THRESHOLD
-_BATCH_LOW_RES = settings.BATCH_LOW_RES
+_BATCH_SIZE = settings.VISION_BATCH_SIZE
+_DEDUP_ENABLED = settings.VISION_DEDUP_ENABLED
+_DEDUP_THRESHOLD = settings.VISION_DEDUP_THRESHOLD
+_BATCH_LOW_RES = settings.VISION_BATCH_LOW_RES
 
 #视觉总开关：显示设为False 时彻底关闭（PDF 走纯文本，不渲染页面）；未设置或 true 保持旧行为
 _VISION_ENABLED = (settings.VISION_ENABLED or "").lower() != "false"
