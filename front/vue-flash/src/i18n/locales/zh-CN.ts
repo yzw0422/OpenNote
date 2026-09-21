@@ -125,6 +125,21 @@ export default {
     detailFailed: '加载文档详情失败',
     close: '关闭',
   },
+  note: {
+    title: '笔记',
+    newNote: '新建笔记',
+    searchPlaceholder: '搜索笔记...',
+    manageCategory: '管理分类',
+    all: '全部',
+    empty: '没有找到相关笔记',
+    categories: {
+      work: '工作',
+      study: '学习',
+      life: '生活',
+      project: '技术',
+      other: '其他',
+    },
+  },
   review: {
     title: '每日回顾',
     today: '今日待复习',

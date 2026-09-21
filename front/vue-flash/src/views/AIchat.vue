@@ -1,22 +1,37 @@
 <!-- 该组件用于 AI 对话：本地实现欢迎态与对话态的切换 -->
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useChatStore, type ChatMessage } from '../stores/chat'
 import robotIcon from '../assets/AIchaticon/robot.svg' // AI 助手机器人图标
 import userIcon from '../assets/layoutasideicon/ic_public_contacts.svg' // 用户头像图标
 
-/** 单条对话消息 */
-interface ChatMessage {
-  role: 'user' | 'assistant'
-  content: string
-}
+const route = useRoute()
+const router = useRouter()
+const chatStore = useChatStore()
 
 const inputMessage = ref('') // 输入框内容
-const messages = ref<ChatMessage[]>([]) // 对话消息列表，为空即欢迎态
 const listEndRef = ref<HTMLElement | null>(null) // 消息列表底部锚点，用于自动滚动
 const suggestions = ['今天天气怎么样？', '解释一下什么是大模型', '推荐几个学习AI的网站'] // 欢迎页快捷问题
 
+/** 当前打开的会话（欢迎态时为 null） */
+const activeSession = computed(() =>
+  chatStore.activeId ? chatStore.getSession(chatStore.activeId) ?? null : null,
+)
+/** 当前会话的消息列表，为空即欢迎态 */
+const messages = computed<ChatMessage[]>(() => activeSession.value?.messages ?? [])
+
 /** 有消息即视为对话态，用于切换欢迎页与消息列表 */
 const hasConversation = computed(() => messages.value.length > 0)
+
+/** 根据 URL 上的 id 切换当前会话，便于从会话管理页直接打开 */
+watch(
+  () => route.query.id,
+  (id) => {
+    chatStore.activeId = typeof id === 'string' && chatStore.getSession(id) ? id : null
+  },
+  { immediate: true },
+)
 
 /** 等待 DOM 更新后把列表滚到底部 */
 async function scrollToBottom() {
@@ -30,18 +45,24 @@ function buildLocalReply(text: string) {
 }
 
 /**
- * 发送消息：先插入用户消息触发「欢迎态 → 对话态」切换，
- * 再追加一条本地助手回复
+ * 发送消息：没有当前会话时先新建，
+ * 再依次写入用户消息与本地助手回复，并持久化到本地存储
  */
 async function send(text: string = inputMessage.value) {
   const content = text.trim()
   if (!content) return
 
-  messages.value.push({ role: 'user', content })
+  let session = activeSession.value
+  if (!session) {
+    session = chatStore.createSession()
+    router.replace({ query: { id: session.id } })
+  }
+
+  chatStore.appendMessage(session.id, { role: 'user', content })
   inputMessage.value = ''
   await scrollToBottom()
 
-  messages.value.push({ role: 'assistant', content: buildLocalReply(content) })
+  chatStore.appendMessage(session.id, { role: 'assistant', content: buildLocalReply(content) })
   await scrollToBottom()
 }
 
@@ -58,10 +79,11 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
-/** 新建会话：清空消息回到欢迎态 */
+/** 新建会话：回到欢迎态，下一条消息会创建新的会话 */
 function reset() {
-  messages.value = []
+  chatStore.activeId = null
   inputMessage.value = ''
+  if (route.query.id) router.replace({ query: {} })
 }
 </script>
 

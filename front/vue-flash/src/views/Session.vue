@@ -1,51 +1,43 @@
 <!-- 该组件用于显示会话管理页面 -->
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
+import { useChatStore } from '../stores/chat'
 import iconAdd from '../assets/sessionicon/ic_public_add_filled.svg'
 import iconMessage from '../assets/layoutasideicon/ic_public_message.svg'
 
 const router = useRouter()
+const chatStore = useChatStore()
 
-/** 会话列表项（本地演示数据） */
-interface SessionItem {
-  id: string
-  title: string
-  time: string
-}
+/** 会话列表，按更新时间倒序 */
+const sessions = computed(() =>
+  [...chatStore.sessions].sort((a, b) => b.updatedAt - a.updatedAt),
+)
 
-/** localStorage 存储键，用于让删除结果在刷新/切换页面后仍保留 */
-const STORAGE_KEY = 'session-demo-list'
-
-const defaultSessions: SessionItem[] = [
-  { id: '1', title: '量子计算入门', time: '9月10日 14:32' },
-  { id: '2', title: '学习计划安排', time: '9月9日 20:15' },
-  { id: '3', title: 'Vue3 响应式原理', time: '9月8日 09:47' },
-]
-
-/** 读取本地存储；无记录时使用默认列表 */
-function loadSessions(): SessionItem[] {
-  const raw = localStorage.getItem(STORAGE_KEY)
-  if (!raw) return defaultSessions
-  try {
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : defaultSessions
-  } catch {
-    return defaultSessions
-  }
-}
-
-const sessions = ref<SessionItem[]>(loadSessions())
-
-/** 新建对话：跳转到 AI 对话页 */
+/** 新建对话：创建空会话并跳转到 AI 对话页 */
 function newChat() {
-  router.push('/chat')
+  const session = chatStore.createSession()
+  router.push({ path: '/chat', query: { id: session.id } })
 }
 
-/** 删除会话：本地移除并写回存储 */
+/** 打开会话：跳转到 AI 对话页并带上会话 id */
+function openSession(id: string) {
+  router.push({ path: '/chat', query: { id } })
+}
+
+/** 删除会话 */
 function removeSession(id: string) {
-  sessions.value = sessions.value.filter((session) => session.id !== id)
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions.value))
+  chatStore.removeSession(id)
+}
+
+/** 把时间戳格式化为「今天只显示时分，其余显示月日 + 时分」 */
+function formatTime(ts: number) {
+  const date = new Date(ts)
+  const now = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const hm = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  if (date.toDateString() === now.toDateString()) return hm
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${hm}`
 }
 </script>
 
@@ -62,15 +54,20 @@ function removeSession(id: string) {
 
     <!-- 会话列表 -->
     <div v-if="sessions.length" class="content">
-      <div v-for="session in sessions" :key="session.id" class="session-item">
+      <div
+        v-for="session in sessions"
+        :key="session.id"
+        class="session-item"
+        @click="openSession(session.id)"
+      >
         <img class="session-icon" :src="iconMessage" alt="" />
-        <span class="session-title">{{ session.title }}</span>
-        <span class="session-time">{{ session.time }}</span>
+        <span class="session-title">{{ session.title || '新会话' }}</span>
+        <span class="session-time">{{ formatTime(session.updatedAt) }}</span>
         <button
           class="session-delete"
           type="button"
           aria-label="删除会话"
-          @click="removeSession(session.id)"
+          @click.stop="removeSession(session.id)"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path
