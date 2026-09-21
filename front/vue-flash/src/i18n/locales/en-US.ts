@@ -125,6 +125,21 @@ export default {
     detailFailed: 'Failed to load document detail',
     close: 'Close',
   },
+  note: {
+    title: 'Notes',
+    newNote: 'New Note',
+    searchPlaceholder: 'Search notes...',
+    manageCategory: 'Manage Categories',
+    all: 'All',
+    empty: 'No matching notes',
+    categories: {
+      work: 'Work',
+      study: 'Study',
+      life: 'Life',
+      project: 'Tech',
+      other: 'Other',
+    },
+  },
   review: {
     title: 'Daily Review',
     today: 'Due Today',

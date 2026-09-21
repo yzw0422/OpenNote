@@ -77,14 +77,11 @@ function selectLanguage(lang: string) {
   .content {
     width: 100%;
     box-sizing: border-box;
-    background-color: var(--bg-card);
-    border-color: var(--border-color);
-    border-radius: 12px;
-    border-style: solid;
-    border-width: 0.666667px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
     color: var(--text-primary);
     margin-top: 20px;
-    overflow: hidden;
   }
 
   .row {
@@ -92,10 +89,12 @@ function selectLanguage(lang: string) {
     align-items: center;
     gap: 16px;
     padding: 20px 24px;
-
-    &:not(:last-child) {
-      border-bottom: 1px solid var(--border-color);
-    }
+    box-sizing: border-box;
+    background-color: var(--bg-card);
+    border-color: var(--border-color);
+    border-radius: 12px;
+    border-style: solid;
+    border-width: 0.666667px;
 
     .row-icon {
       width: 36px;
