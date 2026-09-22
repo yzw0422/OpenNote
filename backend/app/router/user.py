@@ -2,7 +2,7 @@ from backend.app.db.db_config import get_db, AsyncSessionLocal
 from backend.app.db.redis_config import connect_redis
 from backend.app.utils.auth_utils import get_current_user_id
 from fastapi import APIRouter, Depends, UploadFile, HTTPException
-from backend.app.curd.user import register_user,login_user,reset_user_password,refresh_token_,update_user
+from backend.app.services.user import register_user,login_user,reset_user_password,refresh_token_,update_user
 from backend.app.schema.user_schemas import RegisterRequest, LoginRequest, ResetPasswordRequest,TokenRefreshRequest,UserUpdateRequest
 from backend.app.utils.auth_utils import get_user_info_from_redis,blacklist_token
 from fastapi.security import HTTPAuthorizationCredentials,HTTPBearer
