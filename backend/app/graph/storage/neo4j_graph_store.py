@@ -614,10 +614,11 @@ class Neo4jGraphStore(GraphStore):
              {"id":type_id,"user_id":user_id}),
         )
 
-    async def source_entity_candidates(self,user_id:str,source_type:str,source_id:str)->list[Entity]:
+    async def source_entity_candidates(self,user_id:str,source_type:str,source_id:str)->list[str]:
         """莫来源此前关联的实体 id(source_note_ids 成员)——重抽后收缩引用的候选集。"""
         rows = await  self._run(
-            "MATCH (e:Entity) where e.user_id = $user_id and $sid in coalesce(e.source_note_ids,[])",
+            "MATCH (e:Entity) where e.user_id = $user_id and $sid in coalesce(e.source_note_ids,[]) "
+                "RETURN collect(DISTINCT e.id) AS ids)",
             {"user_id":user_id,"sid":source_id}
         )
         return list(rows[0]['ids'] or []) if rows else []

@@ -245,7 +245,7 @@ async def _run_extraction(
 
             #4.5 记录本来源于此前的关联：写入后据此收缩 source_note_ids 并孤儿清扫
             # 防正文已删除的旧实体继续以图证据身份存在
-            old_entities_id = await store.source_entities_candidates(user_id,source_type,source_id)
+            old_entities_id = await store.source_entity_candidates(user_id,source_type,source_id)
 
             mention_links = [
                 {"entity_id":name_to_id[ent.name],"mention_count":len(ent.mentions),
