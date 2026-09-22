@@ -5,15 +5,23 @@
 Neo4j 不可用/未配置时 search_notes 记日志返回空，不影响笔记主流程。
 """
 import io
+import json
 import re
 import uuid
 import zipfile
-
+from datetime import timedelta
+from json import JSONDecodeError
+from app.graph.storage import get_graph_store
 from backend.app.schema.models import NoteResponse, NoteCreate, NoteUpdate
 from backend.app.models.note import Note
+from langchain_core.messages import HumanMessage
+from models.review_record import ReviewRecord
 from sqlalchemy.ext.asyncio import AsyncSession
 import asyncio
+from backend.app.db.db_config import AsyncSessionLocal
+from app.core.logger_handler import logger
 from sqlalchemy import select, func, delete, update
+from utils.prompt_loader import load_prompt
 
 INTERVALS = [1,2,4,7,15,30]
 
@@ -38,7 +46,17 @@ class NoteService:
     """
     def __init__(self,embed_model=None):
         """embed_model 参数保留兼容旧调用方（后台初始化传参），向量能力已迁 Neo4j。"""
-
+    async def _embed_query(self,query:str)->list[float]|None:
+        """查询向量实时计算；模型未就绪或者失败时返回None(退化为纯文本检索)"""
+        from app.core.background_init import init_manager
+        model = init_manager.embed_model
+        if model is None or query is None:
+            return None
+        try:
+            return await asyncio.to_thread(model.embed_query,query)
+        except Exception as e:
+            logger.warning(f"向量模型嵌入失败: {e}")
+            return None
     def _doc_to_response(self,note:Note)-> NoteResponse:
         """
         将SQLAlchemy orm模型转换为NoteResponse对象。
@@ -78,18 +96,13 @@ class NoteService:
 
         # 若用户已提供 tags/category，跳过自动标签生成任务
         user_provided_meta = payload.tags or not None or payload.category is not None
-
+        from app.graph.services.graph_service import maybe_schedule_extraction
         if not user_provided_meta:
             asyncio.create_task(
-
+              maybe_schedule_extraction(note_id,user_id,payload.title,payload.content)
             )
-
-        #TODO 图谱抽取: 内容哈希增量触发
-
-
         return self._doc_to_response(note)
-
-    async def update_note(self,db:AsyncSession,note_id:str,payload:NoteUpdate)-> NoteResponse|None:
+    async def update_note(self,db:AsyncSession,note_id:str,user_id:str,payload:NoteUpdate)-> NoteResponse|None:
         """
         更新笔记
         1. 更新 MySQL 中的 title/content/category/tags
@@ -116,13 +129,16 @@ class NoteService:
         await db.commit()
         await db.refresh(note)
 
-        #TODO 图谱抽取: content 变更触发图谱重抽（Chunk/向量随管线重建）
+        #图谱抽取: content 变更触发图谱重抽（Chunk/向量随管线重建）
         if content_change:
-            pass
+            from app.graph.services.graph_service import maybe_schedule_extraction
+            asyncio.create_task(
+                maybe_schedule_extraction(note_id,user_id,payload.title,payload.content)
+            )
 
         return self._doc_to_response(note)
 
-    async def delete_note(self,db:AsyncSession,note_id:str)->bool:
+    async def delete_note(self,db:AsyncSession,note_id:str,user_id:str)->bool:
         """
         删除笔记
         1. 从 MySQL 删除笔记(review_records 通过 FK CASCADE 自动删除)
@@ -135,7 +151,9 @@ class NoteService:
             return False
         await db.delete(note)
         await db.commit()
-        #TODO 图谱联动清理：双链边、实体关联、抽取日志（与删除同事务，异常则一并回滚）
+        #图谱联动清理：双链边、实体关联、抽取日志（与删除同事务，异常则一并回滚）
+        from app.graph.services.graph_service import clean_note_graph
+        await clean_note_graph(db,user_id,note_id)
         return True
 
     async def get_note(self,db:AsyncSession,note_id:str,user_id:str)-> NoteResponse | None:
@@ -209,7 +227,26 @@ class NoteService:
         语义搜索笔记，Neo4j Chunk 种子检索(向量+全文)-> 按命中的顺序回填MySQL完整笔记信息
         neo4j 不可用/无名中时不影响主流程
         """
-        pass
+
+        store = get_graph_store(db)
+        note_ids :list[str] = []
+        try:
+            embedding = await self._embed_query(query)
+            hits = await store.search_chunks(user_id,embedding,query,['note'],top_k*3)
+            for hit in hits:
+                if hit.source_id and hit.source_id not in note_ids:
+                    note_ids.append(hit.source_id)
+        except Exception as e:
+            logger.error(f"搜索笔记失败: {e}")
+            return []
+        if not note_ids:
+            return []
+
+        #从Mysql 获取网址笔记信息并报错检索的顺序
+        stmt = select(Note).where(Note.id.in_(note_ids),Note.user_id == user_id)
+        result = await db.execute(stmt)
+        notes_map = {n.id:n for n in result.scalars().all()}
+        return [self._doc_to_response(notes_map[nid]) for nid in note_ids if nid in notes_map]
 
     async def get_related_notes(
             self,
@@ -224,7 +261,35 @@ class NoteService:
         - 排除自身：同来源多篇chunk取首个
         - 标注来源（note / knowledge_base）
         """
-        pass
+        note = await self.get_note(db,note_id,user_id)
+        if not note:
+            return []
+        store = get_graph_store(db)
+        try:
+            embedding = await self._embed_query(note.content)
+            hits = await store.search_chunks(user_id,embedding,note.content,None,top_k*4)
+        except Exception as e:
+            logger.error(f"关联推荐笔记失败: {e}")
+            return []
+        related_items : list[dict]=[]
+        seen_sources:set[str] = set()
+        for hit in hits:
+            if hit.source_id==note_id or hit.source_id  in seen_sources:
+                continue
+            seen_sources.add(hit.source_id)
+            is_note = hit.kind=="note"
+            related_items.append({
+                "id":hit.source_id,
+                "title":hit.source_name or ("无标题" if is_note else "知识库文档"),
+                "content_preview":hit.text[:150],
+                "content":hit.text,
+                "similarity":round(hit.score,4) if hit.score is not None else 0.0,
+                "source":"note" if is_note else "knowledge_base"
+            })
+            if len(related_items)>=top_k:
+                break
+        return related_items
+
 
     @staticmethod
     def _extract_json(text:str)->str:
@@ -266,14 +331,40 @@ class NoteService:
             prompt_template = load_prompt('auto_tag_prompt')
             prompt = prompt_template.replace("{content}",content)
 
-            #TODO 惰性导入避免模块级循环依赖
-            # from backend.app.core.background_init import init_manager
+            from backend.app.core.background_init import init_manager
+            model = init_manager.chat_model
+            response = model.ainvoke([HumanMessage(content=prompt)])
+            raw_output = getattr(response,"content","")
+            json_str = self._extract_json(raw_output)
+            result = json.loads(json_str)
+            tags = result.get("tags",[])
+            category = result.get("category","life")
+            logger.info(f"LLM 分析结果：{tags} {category}")
+            #写入MySQL
+            async with AsyncSession() as session:
+                stmt = (
+                    update(Note).where(Note.id == note_id and Note.user_id == user_id).values(tags=tags,category=category)
 
-            from backend.app.db.db_config import AsyncSessionLocal
-
-
+                )
+                await session.execute(stmt)
+                from datetime import datetime
+                #创建回顾记录（首次间隔1天）
+                now = datetime.now()
+                review = ReviewRecord(
+                    id= str(uuid.uuid4()),
+                    note_id = note_id,
+                    user_id = user_id,
+                    next_review_at=now+timedelta(days=1),
+                    interval_days=1,
+                    review_count=0
+                )
+                session.add(review)
+                await session.commit()
+        except JSONDecodeError as e:
+                logger.error(
+                    f"解析 LLM 标签输出失败 note_id={note_id}, raw={raw_output[:200]}, extracted={json_str[:200]}: {e}")
         except Exception as e:
-            return
+                logger.error(f"自动标签后台任务失败 note_id={note_id}: {e}")
 
 
     async def auto_complete(self,context:str)->dict:
@@ -286,7 +377,21 @@ class NoteService:
                 Returns:
                     {"completion": "续写文本", "success": true/false}
         """
-        pass
+
+        try:
+            context = context.strip()
+            if not context:
+                return {"completion": "", "success": False}
+            prompt_template = load_prompt('autocomplete_prompt')
+            prompt = prompt_template.replace("{context}", context[-50:])
+            from backend.app.core.background_init import init_manager
+            model = init_manager.chat_model
+            response = model.ainvoke([HumanMessage(content=prompt)])
+            raw_output = getattr(response,"content","")
+            return {"completion":raw_output,"success":True}
+        except Exception as e:
+            logger.error(f"自动补全失败: {e}")
+            return {"completion": "", "success": False}
 
     async def assist_stream(self,content:str,action:str):
         """
@@ -300,7 +405,18 @@ class NoteService:
             SSE 事件数据（字符串）
 
         """
-        pass
+        from app.core.background_init import init_manager
+        chat_model = init_manager.chat_model
+        prompt_template = load_prompt('write_assistant_prompt')
+        prompt = prompt_template.format(content=content,action=action)
+        try:
+            async for chunk in chat_model.astream([HumanMessage(content=prompt)]):
+                if chunk.content:
+                    yield f"data: {chunk.content}\n\n"
+            yield "data: done\n\n"
+        except Exception as e:
+            logger.error(f"写作辅助流失败: {e}")
+            yield f"data: [ERROR:str{e}]]\n\n"
 
     async def get_category_stats(
             self,
@@ -345,12 +461,17 @@ class NoteService:
         stmt = select(Note).where((Note.user_id == user_id) & (Note.category == category))
         result = await db.execute(stmt)
         note = result.scalars().all()
-        if not note:
+        note_ids = [note.id for note in note]
+        if not note_ids:
             return 0
 
         await db.execute(delete(Note).where((Note.user_id == user_id) & (Note.category == category)))
-        #TODO图谱联动清理，与删除同事务（删除 Chunk/双链边/实体关联/抽取日志，清扫孤儿实体）
-        return len(note)
+        #图谱联动清理，与删除同事务（删除 Chunk/双链边/实体关联/抽取日志，清扫孤儿实体）
+        from app.graph.services.graph_service import clean_note_graph
+        for nid in note_ids:
+            await clean_note_graph(db,user_id,nid)
+        await db.commit()
+        return len(note_ids)
 
     async def export_note_markdown(self,
                                     db:AsyncSession,
@@ -399,7 +520,11 @@ class NoteService:
         existing_ids = [n.id for n in note]
 
         await db.execute(delete(Note).where((Note.user_id == user_id) & (Note.id.in_(existing_ids))))
-        #TODO图谱联动清理：与批量删除同事务（任一清理失败则整体回滚，不留孤儿数据）
+        #图谱联动清理：与批量删除同事务（任一清理失败则整体回滚，不留孤儿数据）
+        from app.graph.services.graph_service import clean_note_graph
+        for nid in existing_ids:
+            await clean_note_graph(db,user_id,nid)
+        await db.commit()
 
         return len(note)
 
@@ -460,8 +585,9 @@ def get_note_service()->NoteService:
     """依赖注入工厂函数"""
     global _note_service_instance
     if _note_service_instance is None:
-        #TODO 从background_init中获取NoteService实例
-        return NoteService()
+        #从background_init中获取NoteService实例
+        from app.core.background_init import init_manager
+        _note_service_instance= init_manager.note_service
     return _note_service_instance
 
 

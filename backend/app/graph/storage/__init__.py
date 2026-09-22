@@ -6,11 +6,9 @@ Neo4j 未配置/不可用时由调用方降级（API 返回 503，主流程跳�
 """
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.graph.storage.graph_store import GraphStore
+from app.graph.storage.neo4j_graph_store import Neo4jGraphStore
 
-
-def get_graph_store(session: AsyncSession | None = None) -> GraphStore:
+def get_graph_store(session: AsyncSession | None = None) -> Neo4jGraphStore:
     """返回 Neo4j 图谱存储实现。"""
-    from app.graph.storage.neo4j_graph_store import Neo4jGraphStore
 
     return Neo4jGraphStore(session)
