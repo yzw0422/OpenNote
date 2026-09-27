@@ -36,7 +36,7 @@ class TaskQueue:
             self._total_count = count
             
             
-    def put(self,item:Any,block:bool=True,timeout:int|None=None):
+    def put(self,item:Any,block:bool=True,timeout:float|None=None):
         """
         将任务放入队列
 
@@ -48,7 +48,7 @@ class TaskQueue:
         self._task_queue.put(item,block=block,timeout=timeout)
         
         
-    def get(self,block:bool=True,timeout:int|None=None)->Any:
+    def get(self,block:bool=True,timeout:float|None=None)->Any:
         """
         从队列中获取任务
 

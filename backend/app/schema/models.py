@@ -14,6 +14,7 @@ class RAGRequest(BaseModel):
 class SessionResponse(BaseModel):
     """会话响应"""
     session_id: str|None
+    pending_run_id: str | None = None
     history : list[tuple[str,str]]
 
 class AgentStep(BaseModel):
@@ -157,10 +158,18 @@ class PageRequest(BaseModel):
     category:str | None = None
     tag : str | None = None
 
+class BatchIdsRequest(BaseModel):
+    """批量操作请求模型"""
+    ids: list[str]
+
 class BatchCategoryRequest(BaseModel):
     """批量分类请求模型"""
     ids: list[str]
     category:str
+class BatchPinRequest(BaseModel):
+    """批量置顶请求模型"""
+    ids: list[str]
+    is_pinned: bool
 class NoteUpdate(BaseModel):
     """更新笔记请求模型（所有字段可选）"""
     title: str | None = None

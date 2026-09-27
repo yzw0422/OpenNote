@@ -26,7 +26,7 @@ class _BackgroundInitManager:
 
         #图谱构建 worker
         self.graph_worker_stop = asyncio.Event()
-        self.graph_worker_task : asyncio.Task | None = None
+        self._graph_worker_task : asyncio.Task | None = None
 
 
         #初始化后的实例
@@ -103,13 +103,29 @@ class _BackgroundInitManager:
             logger.error(f"初始化 Neo4j 图谱失败: {e}")
 
     def _start_graph_worker(self):
-        """启动图谱构建 worker(幂等；仅Neo4j 诸路军需要消费任务表)"""
-        pass
+        """启动图谱构建 worker(幂等；仅Neo4j 主路径需要消费任务表)"""
+        if self._graph_worker_task is not None and not self._graph_worker_task.done():
+            return
+        from app.graph.storage.neo4j_client import neo4j_configured
+
+        if not neo4j_configured():
+            logger.warning("Neo4j 未配置，跳过图谱构建 worker 启动。")
+            return
+        self.graph_worker_stop.clear()
+        self._graph_worker_task = asyncio.create_task(
+            _run_graph_worker(self.graph_worker_stop)
+        )
+        logger.info("成功启动图谱构建 worker")
 
     async def stop_graph_worker(self):
         """停止图谱构建 worker(如果正在运行)"""
-
-
+        self.graph_worker_stop.set()
+        if self._graph_worker_task is not None:
+            try:
+                await asyncio.wait_for(self._graph_worker_task, timeout=5)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                self._graph_worker_task.cancel()
+            self._graph_worker_task = None
     async def _init_note_service(self):
         """初始化 NoteService"""
         await self.model_ready.wait()
@@ -121,6 +137,9 @@ class _BackgroundInitManager:
 
     async def _init_vector_store(self):
         """预热 VectorStoreService 单例（提前在线程完成，避免运行时锁竞争）"""
+        from app.rag.vector_store import VectorStoreService
+        await asyncio.to_thread(lambda : VectorStoreService())
+        logger.info("VectorStoreService 预热完成")
 
     async def _init_reranker(self):
         """初始化 云端重排序服务"""
@@ -128,4 +147,13 @@ class _BackgroundInitManager:
         self.reranker_service = RerankerService()
         logger.info("成功初始化 RerankerService")
         self.reranker_ready.set()
+
+async def _run_graph_worker(stop_event:asyncio
+                            .Event):
+    """包装worker 循环，异常不拖垮初始化管理器"""
+    from app.graph.services.graph_worker import run_worker_loop
+    try:
+        await run_worker_loop(stop_event)
+    except Exception as e:
+        logger.error(f"图谱构建 worker 异常: {e}")
 init_manager = _BackgroundInitManager()
