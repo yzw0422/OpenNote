@@ -207,7 +207,7 @@ class Neo4jGraphStore(GraphStore):
     async def merge_entities(self,user_id:str,target_id:str,source_id:str)->Entity:
         """合并两个实体；source的关系与两级MENTIONS 重定向到target 后删除source（单事务），属性合并"""
         rows = await self._run(
-            "MATCH (t:entity) where t.user_id = $user_id AND t.id = $target_id "
+            "MATCH (t:Entity) where t.user_id = $user_id AND t.id = $target_id "
             "OPTIONAL MATCH (s:Entity) where s.user_id = $user_id AND s.id = $source_id "
             "RETURN t,s",
             {"user_id":user_id,"target_id":target_id,"source_id":source_id}
@@ -221,7 +221,7 @@ class Neo4jGraphStore(GraphStore):
         await self._tx(
             #出边重定向
             (
-                "MATCH (s:Entity {id:$sid}) -[r:RELATES_TO]->(o:entity)"
+                "MATCH (s:Entity {id:$sid}) -[r:RELATES_TO]->(o:Entity)"
                 "MATCH (t:Entity {id:$tid}))"
                 "CREATE (t) - [r2:RELATES_TO]->(o)] SET r2=properties(r),r2.id = randomUUID(),r2.source_id = $tid",
                 {"sid":source_id,"tid":target_id}
@@ -346,10 +346,10 @@ class Neo4jGraphStore(GraphStore):
             ]
         )
 
-    async def get_entity_notes(self,user_id:str,entity_id:str)->list[EntityNoteLink]:
+    async def get_entity_sources(self,user_id:str,entity_id:str)->list[EntityNoteLink]:
         """反查实体的来源关联（Note/Doc -> MENTIONs）,context JSON还原成list[dict]"""
         rows = await self._run(
-            "MATCH (src) -[m:RELATED_TO]->-(e:Entity {id:$eid,user_id:$user_id})"
+            "MATCH (src) -[m:MENTIONS]->-(e:Entity {id:$eid,user_id:$user_id})"
             "where m.user_id = $user_id and src.user_id = $user_id and (src:Note or src:Doc)"
             "RETURN src.id as source_id,labels(src) as labels,"
             "src.title as title,src.filename as filename,"
@@ -570,7 +570,7 @@ class Neo4jGraphStore(GraphStore):
         if entity_ids:
             rel_rows = await self._run(
                 "MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity)"
-                "where a.user_id = $uid and b.user_id=$uid and (a.id in $ids or b.id in $ids)"
+                "where a.user_id = $uid and b.user_id=$uid and (a.id in $ids and b.id in $ids)"
                 "RETURN r.id as id,r.relation_type as relation_type,startNode(r).id as source,endNode(r).id as target",
                 {"user_id":user_id,"ids":list(entity_ids)}
             )
@@ -604,7 +604,6 @@ class Neo4jGraphStore(GraphStore):
             {"name":type_in.name,"user_id":user_id,"display_name":type_in.display_name,"color":type_in.color,"icon":type_in.icon}
         )
         return _to_type(rows[0]['t'])
-
     async def delete_type(self,user_id:str,type_id:str)->None:
         # 实体 type_id 置空降级未分类（SET NULL 即删除属性），不级联删实体
         await self._tx(

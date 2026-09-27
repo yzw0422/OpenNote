@@ -300,7 +300,7 @@ async def read_pending_interrupt(run_id:str)->dict|None:
         channel,value = entry[1],entry[-1]
         if channel!="__interrupt__":
             continue
-        payload - _extract_interrupted_payload(value)
+        payload = _extract_interrupted_payload(value)
         if payload is not None:
             break
         messages =(tup.checkpoint.get("channel_values") or {}).get("messages",[])

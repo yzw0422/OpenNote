@@ -3,7 +3,7 @@ from fastapi.encoders import jsonable_encoder
 
 
 
-def success_response(message:str,data=None):
+def success_response(message:str="",data=None):
     response ={
         "code":200,
         "message":message,
