@@ -1,0 +1,301 @@
+"""
+笔记管理API路由 -- CRUD操作，搜索，自动标签，内联补全，写作辅助功能
+"""
+from core.background_init import init_manager
+from core.rate_limit import rate_limit
+from core.success_response import success_response
+from db.db_config import get_db
+from fastapi import Depends,Query
+from fastapi.responses import StreamingResponse,Response
+from fastapi.routing import APIRouter
+from urllib.parse import quote
+from pydantic import BaseModel
+from schema.models import NoteCreate, NoteListResponse, BatchIdsRequest, BatchCategoryRequest, BatchPinRequest, \
+    NoteUpdate
+from services import note_service
+from sqlalchemy.ext.asyncio import AsyncSession
+from utils.auth_utils import get_current_user_id
+
+note_router = APIRouter(
+    prefix="/note",
+    tags=["note"],
+)
+
+async def ensure_note_service():
+    """依赖：等待 NoteService 初始化完成"""
+    await init_manager.note_service_ready.wait()
+    return init_manager.note_service
+
+note_router.dependencies=[Depends(ensure_note_service)]
+
+@note_router.post("/create")
+async def create_note(
+        payload:NoteCreate,
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+        _:None=Depends(rate_limit(limit=10,window=60))
+):
+    """创建笔记
+    1. Mysql 写入+入队图谱构建任务
+    2. 立即返回笔记（tags/category初始化为空）
+    3. 后台异步生成标签和回顾记录
+    """
+    note = await init_manager.note_service.create_note(db,user_id,payload)
+    return success_response(message="笔记创建成功",data=note)
+
+@note_router.get('list')
+async def list_notes(
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+        page:int=Query(1,ge=1),
+        page_size:int=Query(10,ge=1,le=100),
+        category:str = Query(None),
+        tags:str = Query(None),
+        sort_by:str = Query('updated_at',pattern="^(updated_at|created_at|title)$)"),
+):
+    """笔记列表：支持分页查询和排序"""
+    note,total = await init_manager.note_service.list_notes(db,user_id,page,page_size,category,tags,sort_by)
+
+    return success_response(message="笔记列表查询成功",data={"notes":note,"total":total})
+
+@note_router.get('/search')
+async def search_notes(
+        q:str = Query(...,description="搜索关键词"),
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+):
+    """全文语义检索：走 Neo4j Chunk 种子检索（向量+全文）"""
+    notes = await init_manager.note_service.search_notes(db,user_id,q)
+    return success_response(message="笔记搜索成功",data=NoteListResponse(notes=notes,total_count=len(notes)))
+
+@note_router.post("/batch/delete")
+async def batch_delete_notes(
+        payload:BatchIdsRequest,
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+        _:None=Depends(rate_limit(limit=10,window=60))
+):
+    """批量删除笔记"""
+    await init_manager.note_service.batch_delete_notes(db,user_id,payload.ids)
+    return success_response(message="笔记批量删除成功")
+
+@note_router.post("/batch/download")
+async def batch_download_notes(
+        payload:BatchIdsRequest,
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+        _:None=Depends(rate_limit(limit=5,window=60))
+):
+    """批量下载笔记为ZIP 压缩包（内含.md 文件）"""
+    from urllib.parse import quote # 对文件名进行 URL 编码
+    from datetime import datetime
+
+    zip_bytes = await init_manager.note_service.batch_export_zip(db,user_id,payload.ids)
+    date_str = datetime.now().strftime("%Y%m%d")
+    filename = f"notes_{date_str}.zip"
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition":f"attachment;filename=\"{filename}\";filename*=UTF-8''{quote(filename)}"})
+@note_router.put("/batch/category")
+async def batch_update_category(
+        payload:BatchCategoryRequest,
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+        _:None=Depends(rate_limit(limit=10,window=60))
+):
+    """批量更新笔记分类"""
+    updated = await init_manager.note_service.batch_update_category(db,user_id,payload.ids,payload.category)
+    return success_response(message=f"笔记批量分类更新成功，更新{updated} 条笔记")
+
+@note_router.put("/batch/pin")
+async def batch_pin_notes(
+        payload:BatchPinRequest,
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+        _:None=Depends(rate_limit(limit=10,window=60))
+):
+    """批量置顶笔记"""
+    updated = await init_manager.note_service.batch_update_pin(db,user_id,payload.ids,payload.is_pinned)
+    return success_response(message=f"笔记批量置顶成功，更新{updated} 条笔记")
+
+@note_router.get("/stats")
+async def get_stats(
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+):
+    """获取用户笔记统计信息"""
+    stats = await init_manager.note_service.get_category_stats(db,user_id)
+    return success_response(message="笔记分类统计查询成功",data=stats)
+
+@note_router.delete("/category/{category}")
+async def delete_category(
+        category: str,
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+        _:None=Depends(rate_limit(limit=5,window=60))
+):
+    """删除某个分类下所有笔记，返回删除成功的笔记数量"""
+    deleted = await init_manager.note_service.delete_category(db,user_id,category)
+    return success_response(message=f"分类 {category} 下所有笔记删除成功，删除 {deleted} 条笔记",data={"deleted_count":deleted})
+
+class AutocompleteRequest(BaseModel):
+    """内联补全请求模型"""
+    context:str
+
+@note_router.post("/autocomplete")
+async def autocomplete(
+        payload:AutocompleteRequest,
+        user_id:str =Depends(get_current_user_id),
+):
+    """
+    AI 内联补全：根据上下文提示补全笔记
+    非流式，目标延迟 300-500ms 之间
+    """
+    result = await init_manager.note_service.autocomplete(payload.context)
+    return success_response(message="笔记内联补全成功",data=result)
+
+class AssistRequest(BaseModel):
+    """写作辅助请求模型"""
+    content:str
+    action:str="continue"
+
+@note_router.post("/assist/stream")
+async def stream_assist(
+        payload:AssistRequest,
+        user_id:str =Depends(get_current_user_id),
+        _:None=Depends(rate_limit(limit=5,window=60))
+):
+    """AI 写作辅助：根据上下文提示继续创作笔记
+    支持三种模式：
+    - continue：续写
+    - expend : 扩写
+    - summarize : 摘要
+    """
+    return StreamingResponse(
+       content=init_manager.note_service.assist_stream(payload.content,payload.action),
+        media_type="application/event-stream",
+        headers={
+            "Cache-Control":"no-cache",
+            "Connection":"keep-alive"
+        }
+    )
+@note_router.put("/{note_id}")
+async def update_note(
+        note_id: str,
+        payload:NoteUpdate,
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+        _:None=Depends(rate_limit(limit=5,window=60))
+):
+    """更新笔记,修改 title/content, content变更时重新入队构建任务"""
+    note = await init_manager.note_service.update_note(db,note_id,user_id,payload)
+    if not note:
+        return success_response(message="笔记不存在")
+    return success_response(message="笔记更新成功",data=payload)
+
+@note_router.put("/{note_id}/pin")
+async def toggle_pin(
+        note_id:str,
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+):
+    """切换笔记置顶状态"""
+    note = await init_manager.note_service.get_note(db,note_id,user_id)
+    if not note:
+        return success_response(message="笔记不存在")
+    new_pinned = not note.is_pinned
+    update = await init_manager.note_service.update_note(db,note_id,user_id,NoteUpdate(is_pinned=new_pinned))
+    return success_response(message="笔记置顶状态更新成功",data=update)
+
+@note_router.delete("/{note_id}")
+async def delete_note(
+        note_id:str,
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+        _:None=Depends(rate_limit(limit=10,window=60))
+):
+    """删除笔记
+    联动删除Mysql记录、Neo4j图数据、以及级联的review_records
+    """
+    deleted = await init_manager.note_service.delete_note(db,note_id,user_id)
+    if not deleted:
+        return success_response(message="笔记不存在")
+    return success_response(message="笔记删除成功")
+
+@note_router.get("/{note_id}")
+async def get_note(
+        note_id:str,
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+):
+    """获取笔记详情"""
+    note = await init_manager.note_service.get_note(db,note_id,user_id)
+    if not note:
+        return success_response(message="笔记不存在")
+    return success_response(message="笔记详情查询成功",data=note)
+
+@note_router.post("/{note_id}/auto-tag")
+async def regenerate_tags(
+        note_id:str,
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+):
+    """手动触发重新生成标签"""
+    note = await init_manager.note_service.get_note(db,note_id,user_id)
+    if not note:
+        return success_response(message="笔记不存在")
+    import asyncio
+    asyncio.create_task(init_manager.note_service._auto_tag_and_review(note_id,user_id,note.content))
+    return success_response(message="标签重新生成任务已触发")
+
+@note_router.get("/{note_id}/related")
+async def get_related_notes(
+        note_id:str,
+        user_id:str =Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+):
+    """获取当前笔记的语义相似笔记和知识库文档（top 3）
+    标注来源： note(笔记库) 或者 knowledge_base (知识库)
+    """
+    related = await init_manager.note_service.get_related_notes(db,note_id,user_id)
+    return success_response(message="相似笔记查询成功",data=related)
+
+@note_router.get("/{note_id}/export")
+async def export_note(
+        note_id:str,
+        user_id:str = Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+):
+    """导出单篇笔记为 Markdown 格式"""
+    md = await init_manager.note_service.batch_export_markdown(db,note_id,user_id)
+    if not md:
+        return success_response(message="笔记不存在")
+    return success_response(data={"markdown":md,"filename":f"{note_id}.md"})
+
+@note_router.post("/{note_id}/download")
+async def download_note(
+        note_id:str,
+        user_id:str = Depends(get_current_user_id),
+        db:AsyncSession=Depends(get_db),
+):
+    """下载笔记为 Markdown 文件（浏览器触发下载）
+    返回 Content-Disposition: attachment 的markdown文件
+    """
+    note = await init_manager.note_service.get_note(db,note_id,user_id)
+    if not note:
+        return success_response(message="笔记不存在")
+    md = await init_manager.note_service.export_note_markdown(db,note_id,user_id)
+
+    import re
+    safe_title = re.sub(r'[\\/:*?"<>|]',note.title or note_id)
+    filename = f"{safe_title}.md"
+
+    return Response(
+        content=md.encode("utf-8"),
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition":f"attachment; filename=\"{note_id}.md\"; filename*=utf-8''{quote(filename,safe='')}",
+        }
+    )
