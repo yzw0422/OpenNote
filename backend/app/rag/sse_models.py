@@ -19,6 +19,7 @@ class SSEEvent:
     progress:int =0
     failed_count :int =0
     slice_success_count:int=0
+    success_count:int=0
     error_message:str|None=None
     chunk_count:int|None=None
     
@@ -36,16 +37,16 @@ class SliceResult:
     """
     文本切片结果数据结构
     """
-    def __init__(self,chunks:list[str]):
+    def __init__(self):
         self.file_index:int = 0
         self.filename:str =""
         self.documents:list =[]
         self.md5:str =""
         self.success:bool = False
         self.error :str|None = None
-        self.chunk_size:int = 0
-        
-    def success_result(self,file_index:int,filename:str,documents:list,md5:str)->'SliceResult':
+        self.chunk_count:int = 0
+    @classmethod
+    def success_result(cls,file_index:int,filename:str,documents:list,md5:str)->'SliceResult':
         """
         设置切片成功的结果
 
@@ -58,7 +59,7 @@ class SliceResult:
         Returns:
             SliceResult对象
         """
-        result = cls([])
+        result = cls()
         result.file_index = file_index
         result.filename = filename
         result.documents = documents
@@ -66,8 +67,8 @@ class SliceResult:
         result.success = True
         result.chunk_size = len(documents)
         return result
-    
-    def error_result(self,file_index:int,filename:str,error:str)->'SliceResult':
+    @classmethod
+    def error_result(cls,file_index:int,filename:str,error:str)->'SliceResult':
         """
         设置切片失败的结果
 
@@ -79,7 +80,7 @@ class SliceResult:
         Returns:
             SliceResult对象
         """
-        result = cls([])
+        result = cls()
         result.file_index = file_index
         result.filename = filename
         result.error = error
