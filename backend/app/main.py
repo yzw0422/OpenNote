@@ -18,6 +18,7 @@ from backend.app.router.health import health_router
 from app.router.note import note_router
 from app.router.graph import graph_router
 from app.router.chat import chat_router
+from app.router.user import file_router
 from app.router.note_template import note_template_router
 from app.router.knowledge import knowledge_router
 app = FastAPI()
@@ -32,7 +33,7 @@ app.include_router(chat_router)
 app.include_router(note_router)
 app.include_router(note_template_router)
 app.include_router(knowledge_router)
-
+app.include_router(file_router)
 #加载环境变量
 
 load_dotenv()

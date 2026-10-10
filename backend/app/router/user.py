@@ -93,7 +93,7 @@ async def upload_file(
 ):
     media_dir = _get_media_dir()
     filename = short_uuid() + os.path.splitext(file.filename or ".bin")[1]
-    filepath = os.path.join(media_dir, "img", filename)
+    filepath = os.path.join(media_dir, "images", filename)
     try:
         content = await file.read()
         with open(filepath, "wb") as f:
