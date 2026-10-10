@@ -66,6 +66,7 @@ export default {
     confirmPlaceholder: 'Please enter new password again',
     cancel: 'Cancel',
     submit: 'Change Password',
+    success: 'Password changed, please sign in again',
   },
   settings: {
     title: 'Settings',

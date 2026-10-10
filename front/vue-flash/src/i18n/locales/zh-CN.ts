@@ -66,6 +66,7 @@ export default {
     confirmPlaceholder: '请再次输入新密码',
     cancel: '取消',
     submit: '修改密码',
+    success: '密码修改成功，请重新登录',
   },
   settings: {
     title: '设置',

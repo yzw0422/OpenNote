@@ -1,12 +1,42 @@
 <!-- 该组件用于显示修改密码弹窗 -->
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import iconLock from '../assets/layoutasideicon/ic_public_lock.svg'
 
 const { t } = useI18n()
 
-/* 关闭弹窗事件，由父组件监听并控制显隐 */
-const emit = defineEmits<{ close: [] }>()
+/* 关闭弹窗 / 提交修改密码，由父组件监听 */
+const emit = defineEmits<{
+  close: []
+  submit: [{ old_password: string; new_password: string; confirm_password: string }]
+}>()
+
+/* 表单字段 */
+const oldPassword = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
+
+/** 校验后向上抛出提交事件，由父组件调用后端 */
+function handleSubmit() {
+  if (!oldPassword.value) {
+    alert(t('password.oldPlaceholder'))
+    return
+  }
+  if (newPassword.value.length < 6) {
+    alert(t('register.passwordLength'))
+    return
+  }
+  if (newPassword.value !== confirmPassword.value) {
+    alert(t('register.passwordMismatch'))
+    return
+  }
+  emit('submit', {
+    old_password: oldPassword.value,
+    new_password: newPassword.value,
+    confirm_password: confirmPassword.value,
+  })
+}
 </script>
 
 <template>
@@ -15,12 +45,13 @@ const emit = defineEmits<{ close: [] }>()
         <div class="dialog">
             <h2 class="title">{{ t('password.title') }}</h2>
             <!-- 修改密码表单 -->
-            <form class="form">
+            <form class="form" @submit.prevent="handleSubmit">
                 <!-- 原密码 -->
                 <div class="field">
                     <label for="old-password">{{ t('password.oldPassword') }}</label>
                     <input
                         id="old-password"
+                        v-model="oldPassword"
                         type="password"
                         :placeholder="t('password.oldPlaceholder')"
                         maxlength="20"
@@ -31,6 +62,7 @@ const emit = defineEmits<{ close: [] }>()
                     <label for="new-password">{{ t('password.newPassword') }}</label>
                     <input
                         id="new-password"
+                        v-model="newPassword"
                         type="password"
                         :placeholder="t('password.newPlaceholder')"
                         maxlength="20"
@@ -41,6 +73,7 @@ const emit = defineEmits<{ close: [] }>()
                     <label for="confirm-password">{{ t('password.confirmPassword') }}</label>
                     <input
                         id="confirm-password"
+                        v-model="confirmPassword"
                         type="password"
                         :placeholder="t('password.confirmPlaceholder')"
                         maxlength="20"
