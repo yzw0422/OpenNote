@@ -16,7 +16,7 @@ from graph.extraction.chunk_matcher import build_text_chunks, match_entities_in_
 from graph.schemas.graph import EntityIn
 from graph.services.event_bus import event_bus
 from graph.storage import get_graph_store
-from models.graph import GraphExtractLog, GraphBuildTask
+from app.models.graph import GraphExtractLog, GraphBuildTask
 from neo4j.exceptions import Neo4jError
 from sqlalchemy import delete
 from sqlalchemy import select
@@ -24,10 +24,10 @@ from graph.storage.neo4j_client import GraphUnavailableError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logger_handler import logger
-from models.note import Note
+from app.models.note import Note
 from graph.extraction.link_parser import parse_links
 from graph.extraction.entity_extractor import extract_entities
-from models.graph import GraphDoc
+from app.models.graph import GraphDoc
 from datetime import datetime
 
 from sqlalchemy.util import await_only

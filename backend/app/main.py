@@ -118,5 +118,7 @@ async def shutdown_event():
     logger.info("数据库引擎已关闭")
 
 
-
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)
 

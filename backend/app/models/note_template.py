@@ -3,7 +3,7 @@ from sqlalchemy.sql import func
 
 from sqlalchemy.orm import DeclarativeBase
 
-from backend.app.models.Base import Base
+from app.models.Base import Base
 class NoteTemplate(Base):
     __tablename__ = "note_templates"
 

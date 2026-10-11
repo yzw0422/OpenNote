@@ -27,7 +27,7 @@ def get_thinking_callback_from_context():
 @tool(description="当前用户明确问自己的ID和用户名时，从JWT中获取当前用户的ID和用户名，参数维完整的JWT token字符串")
 async def get_user_info_tools(token:str)->str:
     """获取用户信息工具"""
-    payload = decode_django_jwt(token)
+    payload = await decode_django_jwt(token)
     if payload:
         user_id = payload.get("user_id","未知")
         # 兼容两种claim 命名：本应用 generate_token 签发的是username
