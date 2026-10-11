@@ -13,7 +13,7 @@ class UserStatusChoice:
     ACTIVE = 1
     DISABLED = 0
 
-from backend.app.models.Base import Base
+from app.models.Base import Base
 class User(Base):
     __tablename__ = "users_service"
 
