@@ -51,11 +51,11 @@ async def decode_django_jwt(token:str)->dict[str,str]:
         raise None
 
 async def blacklist_token(token:str):
-    payload = decode_django_jwt(token)
+    payload =await decode_django_jwt(token)
     if not payload:
         return
     jti = payload.get("jti") # 从payload中获取jti
-    exp = payload.get("exp") # 从payload中获取exp
+    exp = int(payload.get("exp")) # 从payload中获取exp
     if jti and exp:
         current_time = int(time.time())
         ttl = max(exp - current_time, 0)
@@ -67,7 +67,7 @@ async def blacklist_token(token:str):
 
 async def get_current_user_id(credentials: HTTPAuthorizationCredentials = Depends(security)):
     token = credentials.credentials
-    payload = decode_django_jwt(token)
+    payload = await decode_django_jwt(token)
 
     if not payload:
         raise HTTPException(
@@ -76,7 +76,7 @@ async def get_current_user_id(credentials: HTTPAuthorizationCredentials = Depend
             headers={"WWW-Authenticate": "Bearer"},
                             )
 
-    jti = payload.get("jti")
+    jti =  payload.get("jti")
     if jti:
         try:
             redis_client = await connect_redis()
@@ -102,7 +102,7 @@ async def get_current_user_id(credentials: HTTPAuthorizationCredentials = Depend
     return user_id
 
 async def get_user_info_from_db(user_id:str):
-    from backend.app.models.user_model import User
+    from app.models.user_model import User
     async with AsyncSessionLocal() as db:
         result = await db.execute(select(User).where(User.uuid==user_id))
         user = result.scalar_one_or_none()
@@ -119,7 +119,7 @@ async def get_user_info_from_db(user_id:str):
             "bio": user.bio,
             "avatar": user.avatar,
             "status": user.status,
-            "date_joined": str(user.date_joined) if user.date_joined else None,
+            "data_joined": str(user.data_joined) if user.data_joined else None,
             "last_login": str(user.last_login) if user.last_login else None,
             "is_active": user.is_active,
         }

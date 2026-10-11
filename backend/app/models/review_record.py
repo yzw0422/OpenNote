@@ -3,7 +3,7 @@ from sqlalchemy.sql import func
 
 from sqlalchemy.orm import DeclarativeBase
 
-from backend.app.models.Base import Base
+from app.models.Base import Base
 class ReviewRecord(Base):
     __tablename__ = "review_records"
 

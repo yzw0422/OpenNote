@@ -4,7 +4,7 @@ from sqlalchemy import Column, String, DateTime, Integer, JSON, ForeignKey,Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
-from backend.app.models.Base import Base
+from app.models.Base import Base
 class ChatSession(Base):
     __tablename__ = 'chat_sessions'
     id : Mapped[str] = mapped_column(Integer, primary_key=True,index=True)

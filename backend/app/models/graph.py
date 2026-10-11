@@ -5,7 +5,7 @@ from sqlalchemy import JSON, Boolean, String, DateTime, UniqueConstraint, Text, 
 from sqlalchemy.orm import mapped_column,Mapped
 from sqlalchemy.sql import func
 from sqlalchemy.dialects import mysql
-from Base import Base
+from app.models.Base import Base
 from datetime import datetime
 
 
@@ -40,7 +40,6 @@ class GraphEntity(Base):
     source_note_ids : Mapped[str] = mapped_column(JSON, default=list,comment="来源笔记ID列表")
     created_at : Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at : Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),onupdate=func.now())
-
 
 class GraphRelation(Base):
    __tablename__ = 'graph_relations'

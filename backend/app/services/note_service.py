@@ -13,9 +13,9 @@ from datetime import timedelta
 from json import JSONDecodeError
 from app.graph.storage import get_graph_store
 from backend.app.schema.models import NoteResponse, NoteCreate, NoteUpdate
-from backend.app.models.note import Note
+from app.models.note import Note
 from langchain_core.messages import HumanMessage
-from models.review_record import ReviewRecord
+from app.models.review_record import ReviewRecord
 from sqlalchemy.ext.asyncio import AsyncSession
 import asyncio
 from backend.app.db.db_config import AsyncSessionLocal
