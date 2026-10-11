@@ -18,7 +18,7 @@ export interface RegisterPayload {
   telephone: string
 }
 
-export const loginApi = {
+export const authendpointApi = {
   /** 登录 */
   login: (payload: LoginPayload) => {
     return request.post(authEndpoints.login, payload)
