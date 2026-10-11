@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { authendpointApi } from '../api/authEndpoints'
 import { useI18n } from 'vue-i18n'
 import eyeVisible from '../assets/loginicon/ic_public_password_visible.svg'
 import eyeInvisible from '../assets/loginicon/ic_public_password_invisible.svg'
@@ -16,6 +17,8 @@ const confirmPassword = ref('')
 /** 密码是否明文显示（含确认密码，各自独立控制） */
 const showPassword = ref(false)
 const showConfirmPassword = ref(false)
+/** 注册请求是否进行中，用于禁用按钮、防止重复提交 */
+const loading = ref(false)
 /** 路由实例，用于注册成功后跳转登录页 */
 const router = useRouter()
 const { t } = useI18n()
@@ -42,7 +45,7 @@ function goLogin() {
 }
 
 /** 点击“注册”：逐项校验表单，通过后给出提示并跳转登录页 */
-function handleSubmit() {
+async function handleSubmit() {
   if (!username.value.trim()) {
     alert(t('login.enterUsername'))
     return
@@ -64,7 +67,7 @@ function handleSubmit() {
     return
   }
   if (!password.value) {
-    alert(t('placeholder.password'))
+    alert(t('register.enterPassword'))
     return
   }
   if (password.value.length < 6 || password.value.length > 20) {
@@ -79,8 +82,23 @@ function handleSubmit() {
     alert(t('register.passwordMismatch'))
     return
   }
-  alert(t('register.success'))
-  router.push('/login')
+  loading.value = true
+  try {
+    await authendpointApi.register({
+      username: username.value,
+      password: password.value,
+      email: email.value,
+      confirm_password: confirmPassword.value,
+      telephone: phone.value,
+    })
+    alert(t('register.success'))
+    router.push('/login')
+  } catch (error) {
+    const err = error as { response?: { data?: { detail?: string } }; message?: string }
+    alert(err.response?.data?.detail || err.message || t('register.failed'))
+  } finally {
+    loading.value = false
+  }
 }
 </script>
 
@@ -168,7 +186,7 @@ function handleSubmit() {
                         </button>
                     </div>
                 </div>
-                <button type="submit" class="submit-btn">{{ t('register.submit') }}</button>
+                <button type="submit" class="submit-btn" :disabled="loading">{{ loading ? t('register.submitting') : t('register.submit') }}</button>
             </form>
             <!-- 已有账号的用户跳转登录入口 -->
             <p class="footer">{{ t('register.existingAccount') }}<a href="#" @click.prevent="goLogin">{{ t('register.login') }}</a></p>
@@ -299,6 +317,10 @@ function handleSubmit() {
             transition: background-color 0.2s;
             &:hover {
                 background-color: var(--accent-strong);
+            }
+            &:disabled {
+                opacity: 0.6;
+                cursor: not-allowed;
             }
         }
     }
