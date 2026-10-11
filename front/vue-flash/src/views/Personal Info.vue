@@ -99,6 +99,21 @@ function displayValue(field: ProfileField) {
   return field.value || '-'
 }
 
+/** 后端存储的图片路径（如 media/images/x.png）-> 带 token 拉取二进制并转成可显示的 blob URL */
+async function resolveAvatar(path: string | null | undefined) {
+  if (avatarUrl.value.startsWith('blob:')) URL.revokeObjectURL(avatarUrl.value)
+  if (!path) {
+    avatarUrl.value = ''
+    return
+  }
+  try {
+    const blob = await personalDataApi.getImage(path)
+    avatarUrl.value = URL.createObjectURL(blob)
+  } catch {
+    avatarUrl.value = ''
+  }
+}
+
 /* ============ 加载后端资料 ============ */
 /** 进入页面：从后端拉取资料并回填 */
 async function loadProfile() {
@@ -110,7 +125,7 @@ async function loadProfile() {
     setField('phone', profile.telephone)
     setField('gender', genderToCode(profile.gender))
     setField('bio', profile.bio)
-    avatarUrl.value = profile.avatar ?? ''
+    await resolveAvatar(profile.avatar)
   } catch (error) {
     alert((error as Error).message || t('profile.uploadFailed'))
   } finally {
@@ -181,7 +196,7 @@ async function onPickAvatar(event: Event) {
     const res = (await personalDataApi.uploadAvatar(uploadFile)) as {
       data?: { url?: string }
     }
-    if (res?.data?.url) avatarUrl.value = res.data.url
+    if (res?.data?.url) await resolveAvatar(res.data.url)
   } catch (error) {
     alert((error as Error).message || t('profile.uploadFailed'))
   } finally {
@@ -261,7 +276,7 @@ async function saveEdit() {
       setField('phone', res.user.telephone)
       setField('gender', genderToCode(res.user.gender))
       setField('bio', res.user.bio)
-      if (res.user.avatar) avatarUrl.value = res.user.avatar
+      if (res.user.avatar) await resolveAvatar(res.user.avatar)
     } else {
       profileFields.forEach((field) => {
         if (field.value === '') field.value = '-'

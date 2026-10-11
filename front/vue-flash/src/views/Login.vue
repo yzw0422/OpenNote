@@ -3,6 +3,8 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { authendpointApi } from '../api/authEndpoints'
+import { JWT_KEY } from '../utils/request'
 import eyeVisible from '../assets/loginicon/ic_public_password_visible.svg'
 import eyeInvisible from '../assets/loginicon/ic_public_password_invisible.svg'
 
@@ -13,6 +15,8 @@ const username = ref('')
 const password = ref('')
 /** 密码框是否明文显示（点击“显示/隐藏”切换） */
 const showPassword = ref(false)
+/** 登录请求是否进行中，用于禁用按钮、防止重复提交 */
+const loading = ref(false)
 /** 路由实例，用于登录成功后跳转首页 */
 const router = useRouter()
 const { t } = useI18n()
@@ -29,8 +33,8 @@ function handleRegister() {
   router.push('/register')
 }
 
-/** 点击“登录”：先做非空校验，通过后跳转到应用首页 */
-function handleLogin() {
+/** 点击“登录”：非空校验通过后调用后端接口，成功后存 token 并跳转首页 */
+async function handleLogin() {
   if (!username.value.trim()) {
     alert(t('login.enterUsername'))
     return
@@ -39,7 +43,20 @@ function handleLogin() {
     alert(t('login.enterPassword'))
     return
   }
-  router.push('/')
+  loading.value = true
+  try {
+    const res = (await authendpointApi.login({
+      username: username.value,
+      password: password.value,
+    })) as { token: string }
+    localStorage.setItem(JWT_KEY, res.token)
+    router.push('/')
+  } catch (error) {
+    const err = error as { response?: { data?: { detail?: string } }; message?: string }
+    alert(err.response?.data?.detail || err.message || t('login.failed'))
+  } finally {
+    loading.value = false
+  }
 }
 </script>
 
@@ -86,7 +103,7 @@ function handleLogin() {
                         </button>
                     </div>
                 </div>
-                <button type="submit" class="login-btn">{{ t('login.submit') }}</button>
+                <button type="submit" class="login-btn" :disabled="loading">{{ loading ? t('login.loggingIn') : t('login.submit') }}</button>
             </form>
             <!-- 快速填入测试账号 -->
             <button type="button" class="test-btn" @click="useTestAccount">{{ t('login.testAccount') }}</button>
@@ -224,6 +241,10 @@ function handleLogin() {
             transition: background-color 0.2s;
             &:hover {
                 background-color: var(--accent-strong);
+            }
+            &:disabled {
+                opacity: 0.6;
+                cursor: not-allowed;
             }
         }
     }
