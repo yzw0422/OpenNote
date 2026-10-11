@@ -20,7 +20,7 @@ def _user_to_response(user: User) -> UserResponse:
       bio=user.bio,
       avatar=user.avatar,
       status=user.status,
-      date_join=user.data_joined,
+      date_joined=user.data_joined,
       last_login=user.last_login,
       is_active=user.is_active,
    )
@@ -40,14 +40,14 @@ async def register_user(db: AsyncSession, request: RegisterRequest):
    return _user_to_response(add_user), token
 
 async def login_user(db: AsyncSession, request: LoginRequest):
-   stmt = select(User).where((User.username == request.username) and (User.email == request.email))
+   stmt = select(User).where((User.username == request.username) and (User.password == request.password))
    result = await db.execute(stmt)
    user = result.scalar_one_or_none()
    if not user:
-      raise HTTPException(status_code=400, detail="用户名或者邮箱错误")
+      raise HTTPException(status_code=400, detail="用户名或者密码错误")
    if not verify_password(request.password, user.password):
       raise HTTPException(status_code=400, detail="密码错误")
-   token,_ = generate_token(user.uuid,user.username,user.email)
+   token,_ = generate_token(user.uuid,user.username,user.password)
    return _user_to_response(user), token
 
 
