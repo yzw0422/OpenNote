@@ -51,7 +51,7 @@ async def list_notes(
         page_size:int=Query(10,ge=1,le=100),
         category:str = Query(None),
         tags:str = Query(None),
-        sort_by:str = Query('updated_at',pattern="^(updated_at|created_at|title)$)"),
+        sort_by:str = Query('updated_at',pattern="^(updated_at|created_at|title)$"),
 ):
     """笔记列表：支持分页查询和排序"""
     note,total = await init_manager.note_service.list_notes(db,user_id,page,page_size,category,tags,sort_by)

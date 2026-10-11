@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRouter
 from graph.schemas.graph import EntityIn, MergeRequest, TypeIn, RelationIn
 from graph.services.graph_service import manual_re_extract
-from models.note import Note
+from app.models.note import Note
 from sqlalchemy import select
 from app.core.logger_handler import logger
 from app.graph.services.event_bus import event_bus

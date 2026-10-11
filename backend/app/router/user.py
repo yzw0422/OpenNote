@@ -2,12 +2,13 @@ from backend.app.db.db_config import get_db, AsyncSessionLocal
 from backend.app.db.redis_config import connect_redis
 from backend.app.utils.auth_utils import get_current_user_id
 from fastapi import APIRouter, Depends, UploadFile, HTTPException
-from backend.app.services.user import register_user,login_user,reset_user_password,refresh_token_,update_user
+from backend.app.services.user import register_user,login_user,reset_user_password,refresh_token_,update_user as update_user_service
 from backend.app.schema.user_schemas import RegisterRequest, LoginRequest, ResetPasswordRequest,TokenRefreshRequest,UserUpdateRequest
 from backend.app.utils.auth_utils import get_user_info_from_redis,blacklist_token
 from fastapi.security import HTTPAuthorizationCredentials,HTTPBearer
-from backend.app.models.user_model import User
+from app.models.user_model import User
 from pathlib import Path
+from fastapi.responses import FileResponse
 from shortuuid import uuid as short_uuid
 import os
 security = HTTPBearer()
@@ -40,7 +41,7 @@ async def login(login_request: LoginRequest,db=Depends(get_db)):
 
 @router.get("/detail")
 async def detail(user_id:str = Depends(get_current_user_id)):
-    user_info = get_user_info_from_redis(user_id)
+    user_info = await get_user_info_from_redis(user_id)
     return user_info
 
 @router.post("/reset_password")
@@ -63,7 +64,7 @@ async def refresh_token(refresh_token_request: TokenRefreshRequest,db=Depends(ge
 @router.post("/update")
 async def update_user(update_request: UserUpdateRequest,user_id:str = Depends(get_current_user_id),db=Depends(get_db),credentials:HTTPAuthorizationCredentials = Depends(security)):
     token=credentials.credentials
-    user_info,token = await update_user(db,user_id,token,update_request)
+    user_info,token = await update_user_service(db,user_id,token,update_request)
     return {
         "message":"更新成功",
         "user": user_info.model_dump(),
@@ -103,7 +104,7 @@ async def upload_file(
 
     file_url = "media/images/" + filename
 
-    with AsyncSessionLocal() as db_session:
+    async with AsyncSessionLocal() as db_session:
         user = await db_session.get(User, user_id)
         if not user:
             raise HTTPException(
@@ -124,6 +125,9 @@ async def upload_file(
         },
     }
 
-
-
-
+@file_router.post("/image")
+async def get_image(url:str):
+    #返回图片
+    if not os.path.isfile(url):
+        raise HTTPException(status_code=404, detail="图片不存在")
+    return FileResponse(url)

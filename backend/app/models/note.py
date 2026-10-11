@@ -2,7 +2,7 @@ from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column
 from sqlalchemy import String,Text,DateTime,Boolean,JSON
 from datetime import datetime
 from sqlalchemy.sql import func
-from backend.app.models.Base import Base
+from app.models.Base import Base
 class Note(Base):
     __tablename__ = "notes"
 

@@ -12,7 +12,7 @@ class GraphEventBus:
     """
 
     def __init__(self):
-        self._subscribers = dict[str,set[asyncio.Queue]] = defaultdict(set)
+        self._subscribers: dict[str, set[asyncio.Queue]] = defaultdict(set)
         self._lock = asyncio.Lock()
 
     async def subscribe(self,user_id:str)->asyncio.Queue:
