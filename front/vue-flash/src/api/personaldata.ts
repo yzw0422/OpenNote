@@ -6,6 +6,7 @@ const userEndpoints = {
   update: '/user/update',
   resetPassword: '/user/reset_password',
   upload: '/file/upload',
+  image: '/file/image',
 } as const
 
 /** 用户资料：只声明页面用得到的字段 */
@@ -56,6 +57,14 @@ export const personalDataApi = {
     form.append('file', file)
     return request.post(userEndpoints.upload, form, {
       headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+
+  /** 通过后端鉴权代理接口获取图片二进制（需带 token，故不能直接用 <img src>） */
+  getImage: (url: string): Promise<Blob> => {
+    return request.post<Blob>(userEndpoints.image, null, {
+      params: { url },
+      responseType: 'blob',
     })
   },
 }
