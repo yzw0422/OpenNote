@@ -7,21 +7,36 @@ import type { ReviewItem, ReviewQuestion } from '@/types'
 
 const { t } = useI18n()
 
+/* ============ 页面状态 ============ */
+/** 今日待复习的笔记列表（来自 /review/today） */
 const items = ref<ReviewItem[]>([])
+/** 列表是否加载中，用于展示骨架屏 */
 const loading = ref(true)
+/** 当前复习到列表中的第几条 */
 const currentIndex = ref(0)
+/** 已生成的题目缓存：note_id -> 题目，避免同一笔记重复出题 */
 const quizNotes = ref<Record<string, ReviewQuestion>>({})
+/** 用户当前选择的选项，null 表示尚未作答 */
 const selectedAnswer = ref<string | null>(null)
+/** 是否已揭晓判题结果（作答后为 true） */
 const showResult = ref(false)
+/** 本次已标记「完成回顾」的数量，用于进度显示 */
 const doneCount = ref(0)
+/** 是否已复习完全部笔记 */
 const completed = ref(false)
+/** 是否正在请求生成题目，用于显示题目骨架 */
 const questionLoading = ref(false)
 
+/* ============ 派生状态 ============ */
+/** 当前正在复习的笔记 */
 const current = computed(() => items.value[currentIndex.value])
+/** 当前笔记对应的题目（可能尚未生成） */
 const currentQuestion = computed(() =>
   current.value ? quizNotes.value[current.value.note_id] : undefined,
 )
+/** 是否进入答题区：题目已就绪，或题目正在加载 */
 const showQuiz = computed(() => currentQuestion.value != null || questionLoading.value)
+/** 当前选择是否正确 */
 const isCorrect = computed(() => selectedAnswer.value === currentQuestion.value?.answer)
 
 /** 拉取今日待复习列表 */
@@ -41,11 +56,13 @@ onMounted(loadToday)
 
 /** 开始答题：已有题目直接展示，否则请求生成 */
 async function startQuiz(noteId: string) {
+  // 命中缓存：直接展示，重置作答状态
   if (quizNotes.value[noteId]) {
     selectedAnswer.value = null
     showResult.value = false
     return
   }
+  // 未命中：请求后端生成题目并写入缓存
   questionLoading.value = true
   try {
     const question = await reviewApi.getQuestion(noteId)
@@ -58,21 +75,24 @@ async function startQuiz(noteId: string) {
 
 /** 选择答案并展示判题结果 */
 function answer(option: string) {
-  if (showResult.value) return
+  if (showResult.value) return // 已作答则忽略重复点击
   selectedAnswer.value = option
   showResult.value = true
 }
 
 /** 进入下一题；markDone 为 true 时上报已回顾 */
 function advance(markDone: boolean) {
+  // 需要上报时先调后端（失败静默，不阻塞本地推进），并本地累加完成数
   if (markDone && current.value) {
     reviewApi.markDone(current.value.note_id).catch(() => {})
     doneCount.value += 1
   }
+  // 已是最后一条则整体完成
   if (currentIndex.value >= items.value.length - 1) {
     completed.value = true
     return
   }
+  // 重置作答状态并前进到下一条
   selectedAnswer.value = null
   showResult.value = false
   currentIndex.value += 1
@@ -83,11 +103,13 @@ async function regenerate() {
   const note = current.value
   if (!note) return
   const noteId = note.note_id
+  // 先清掉缓存里的旧题，并重置作答状态
   const next = { ...quizNotes.value }
   delete next[noteId]
   quizNotes.value = next
   selectedAnswer.value = null
   showResult.value = false
+  // 重新向后端请求一道题
   questionLoading.value = true
   try {
     const question = await reviewApi.getQuestion(noteId)
@@ -108,9 +130,9 @@ function doneThenNext() {
   advance(true)
 }
 
-/** 选项在不同状态下的样式类 */
+/** 选项在不同状态下的样式类：正确答案、选错项、其余弱化 */
 function choiceClass(option: string) {
-  if (!showResult.value) return ''
+  if (!showResult.value) return '' // 未作答不施加结果样式
   if (option === currentQuestion.value?.answer) return 'correct'
   if (option === selectedAnswer.value) return 'wrong'
   return 'dim'
@@ -119,6 +141,7 @@ function choiceClass(option: string) {
 
 <template>
   <div class="review">
+    <!-- 顶部：标题 + 完成进度（有数据时才显示进度） -->
     <div class="review-head">
       <h1>{{ t('review.title') }}</h1>
       <span v-if="!loading && items.length" class="progress-text">
@@ -208,6 +231,7 @@ function choiceClass(option: string) {
       <template v-else>
         <h3 class="question">{{ currentQuestion?.question }}</h3>
 
+        <!-- 选项列表：第一个 span 显示 A/B/C/D 序号，作答后禁用点击 -->
         <div class="choices">
           <button
             v-for="(option, i) in currentQuestion?.choices ?? []"
@@ -220,6 +244,7 @@ function choiceClass(option: string) {
           >
             <span class="choice-label">{{ String.fromCharCode(65 + i) }}.</span>
             <span class="choice-text">{{ option }}</span>
+            <!-- 判题后：正确选项打勾 -->
             <svg
               v-if="showResult && option === currentQuestion?.answer"
               class="choice-mark"
@@ -237,6 +262,7 @@ function choiceClass(option: string) {
                 stroke-linejoin="round"
               />
             </svg>
+            <!-- 判题后：用户选错的项打叉 -->
             <svg
               v-else-if="showResult && option === selectedAnswer"
               class="choice-mark"
@@ -257,10 +283,12 @@ function choiceClass(option: string) {
           </button>
         </div>
 
+        <!-- 判题反馈：答对 / 答错 -->
         <div v-if="showResult" class="feedback" :class="isCorrect ? 'ok' : 'bad'">
           {{ isCorrect ? t('review.correct') : t('review.wrong') }}
         </div>
 
+        <!-- 重新出一道题（作答后才显示） -->
         <button
           v-if="showResult"
           type="button"
@@ -287,6 +315,7 @@ function choiceClass(option: string) {
           {{ t('review.regenerate') }}
         </button>
 
+        <!-- 非最后一条：完成 / 答对后确认并进入下一题 -->
         <div v-if="showResult && currentIndex < items.length - 1" class="actions">
           <button type="button" class="btn success" @click="doneThenNext">
             {{ t('review.done') }}
@@ -305,6 +334,7 @@ function choiceClass(option: string) {
           </button>
         </div>
 
+        <!-- 最后一条：完成回顾 -->
         <button
           v-if="showResult && currentIndex >= items.length - 1"
           type="button"
