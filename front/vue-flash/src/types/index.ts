@@ -61,7 +61,7 @@ export interface ReviewItem {
   tags: string[]
   category: string
   review_count: number
-  last_reviewed_at: string | null
+  last_review_at: string | null
   interval_days: number
 }
 
