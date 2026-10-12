@@ -24,8 +24,8 @@ RUN pip install --no-cache-dir uv
 
 ENV UV_NO_CACHE=1 \
     UV_LINK_MODE=copy \
-    # 将依赖直接装入系统 Python（/usr/local），而不是默认的项目 .venv
-    UV_PROJECT_ENVIRONMENT=/usr/local
+    UV_PROJECT_ENVIRONMENT=/usr/local \
+    PYTHONPATH=/app:/app/app
 
 WORKDIR /app
 
@@ -41,4 +41,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=5 \
     CMD curl -fsS http://127.0.0.1:8000/health >/dev/null || exit 1
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

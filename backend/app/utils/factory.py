@@ -21,6 +21,9 @@ def create_chat_openai(model:str,
         base_url=base_url,
         streaming=streaming,
         top_p=top_p,
+        extra_body={
+            "thinking":{"type":"disabled"}
+        }
     )
 
 def _resolve_openai_config(
