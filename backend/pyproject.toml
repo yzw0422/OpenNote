@@ -1,0 +1,46 @@
+[project]
+name = "rag-nodebook"
+version = "0.1.0"
+description = "RAG notebook backend"
+requires-python = ">=3.12"
+dependencies = [
+    "aiofiles==25.1.0",
+    "aiomysql==0.3.2",
+    "bcrypt==4.3.0",
+    "fastapi==0.123.0",
+    "httpx==0.28.1",
+    "imagehash==4.3.0",
+    "langchain==1.2.13",
+    "langchain-community==0.4.1",
+    "langchain-openai==1.1.14",
+    "langchain-text-splitters==1.1.1",
+    "langgraph-cli==0.1.54",
+    "neo4j==6.3.0",
+    "passlib==1.7.4",
+    "pydantic-settings==2.13.1",
+    "pymupdf==1.25.0",
+    "python-dotenv==1.2.2",
+    "python-magic==0.4.27",
+    "python-magic-bin==0.4.14; platform_system == 'Windows'",
+    "python-multipart==0.0.22",
+    "rank-bm25==0.2.2",
+    "redis==7.3.0",
+    "requests==2.32.5",
+    "sqlalchemy==2.0.48",
+    "starlette==0.50.0",
+    "uvicorn==0.21.1",
+    "unstructured",
+    "unstructured-client",
+    "unstructured-inference",
+    "unstructured-pytesseract",
+    "python-jose>=3.5.0",
+    "pydantic[email]>=2.13.5",
+    "shortuuid>=1.0.13",
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+]
+
+[[tool.uv.index]]
+name = "tsinghua"
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true
