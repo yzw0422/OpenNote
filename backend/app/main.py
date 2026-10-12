@@ -64,17 +64,9 @@ media_dir = Path.cwd().parent.parent / "media"
 Path(media_dir).mkdir(parents=True, exist_ok=True)
 app.mount("/media",StaticFiles(directory=media_dir),name="media")
 
-@app.get("/health")
-async def health_check():
-    return {"message":"The service is healthy"}
-
 @app.get("/hello/{name}")
 async def say_hello(name: str):
     return {"message": f"Hello {name}"}
-
-@app.get('/health')
-async def health_check():
-    return {"message": "The service is healthy"}
 
 
 @app.on_event("startup")
@@ -121,4 +113,3 @@ async def shutdown_event():
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
-
