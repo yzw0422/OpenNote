@@ -1,8 +1,13 @@
 import axios from 'axios'
 import type { AxiosRequestConfig } from 'axios'
-import type { ApiResponse } from '@/types'
 
 export const JWT_KEY = 'jwt_token'
+
+interface ApiEnvelope<T = unknown> {
+  code: number
+  message: string
+  data: T
+}
 
 const http = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL ?? '/api',
@@ -20,11 +25,14 @@ http.interceptors.request.use((config) => {
 
 http.interceptors.response.use(
   (response) => {
-    const res = response.data as ApiResponse
-    if (res.code !== 0) {
-      return Promise.reject(new Error(res.message))
+    const res = response.data as ApiEnvelope
+    // 仅当响应是统一信封（含 code）时才解包；/user/detail 等裸对象原样返回
+    if (res && typeof res === 'object' && 'code' in res) {
+      if (res.code !== 200) {
+        return Promise.reject(new Error(res.message))
+      }
+      response.data = res.data
     }
-    response.data = res.data
     return response
   },
   (error) => {
@@ -37,12 +45,14 @@ http.interceptors.response.use(
 )
 
 const request = {
-  get: <T>(url: string, config?: AxiosRequestConfig) => http.get<T, T>(url, config),
+  get: <T>(url: string, config?: AxiosRequestConfig) =>
+    http.get(url, config).then((response) => response.data as T),
   post: <T>(url: string, data?: unknown, config?: AxiosRequestConfig) =>
-    http.post<T, T>(url, data, config),
+    http.post(url, data, config).then((response) => response.data as T),
   put: <T>(url: string, data?: unknown, config?: AxiosRequestConfig) =>
-    http.put<T, T>(url, data, config),
-  delete: <T>(url: string, config?: AxiosRequestConfig) => http.delete<T, T>(url, config),
+    http.put(url, data, config).then((response) => response.data as T),
+  delete: <T>(url: string, config?: AxiosRequestConfig) =>
+    http.delete(url, config).then((response) => response.data as T),
 }
 
 export default request

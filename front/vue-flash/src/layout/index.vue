@@ -15,13 +15,14 @@ import layoutaside from './layoutaside.vue'
 <style scoped>
 .layout {
   display: flex;
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
 }
 
 .content {
   flex: 1;
   min-width: 0;
-  overflow: auto;
+  overflow-y: auto;
   background: var(--bg-page);
 }
 </style>
