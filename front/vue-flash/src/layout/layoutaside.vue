@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { JWT_KEY } from '../utils/request'
+import { authendpointApi } from '../api/authEndpoints'
 /* 导入相应侧边栏的图标 */
 import iconEdit from '../assets/layoutasideicon/ic_public_edit.svg'
 import iconMessage from '../assets/layoutasideicon/ic_public_message.svg'
@@ -42,10 +43,16 @@ const { t } = useI18n()
 const router = useRouter()
 /* 判断是否折叠 */
 const collapsed = ref(false)
-/* 点击退出登录按钮时，清空token并跳转到登录页面 */
-const handleLogout = () => {
-  localStorage.removeItem(JWT_KEY)
-  router.push('/login')
+/* 点击退出登录按钮时，通知后端拉黑token，再清空本地token并跳转登录页 */
+const handleLogout = async () => {
+  try {
+    await authendpointApi.logout()
+  } catch {
+    // 后端不可用时仍完成本地退出
+  } finally {
+    localStorage.removeItem(JWT_KEY)
+    router.push('/login')
+  }
 }
 </script>
 

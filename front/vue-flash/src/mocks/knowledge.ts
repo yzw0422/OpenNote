@@ -9,7 +9,7 @@ import type {
   KnowledgeSSEMessage,
 } from '@/types'
 
-export const MOCK_KNOWLEDGE_ENABLED = true
+export const MOCK_KNOWLEDGE_ENABLED = false
 
 export interface MockKnowledgeHandlers {
   onProgress?: (data: KnowledgeSSEMessage) => void
