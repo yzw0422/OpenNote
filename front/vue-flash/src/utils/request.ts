@@ -3,21 +3,71 @@ import type { AxiosRequestConfig } from 'axios'
 
 export const JWT_KEY = 'jwt_token'
 
+const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
+const REFRESH_THRESHOLD = 5 * 60 * 1000
+
 interface ApiEnvelope<T = unknown> {
   code: number
   message: string
   data: T
 }
 
+function getTokenExpireAt(token: string): number | null {
+  try {
+    const segment = token.split('.')[1]
+    if (!segment) return null
+    const base64 = segment.replace(/-/g, '+').replace(/_/g, '/')
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')
+    const payload = JSON.parse(atob(padded)) as { exp?: number }
+    return typeof payload.exp === 'number' ? payload.exp * 1000 : null
+  } catch {
+    return null
+  }
+}
+
+export function isTokenValid(token: string | null = localStorage.getItem(JWT_KEY)): boolean {
+  if (!token) return false
+  const expireAt = getTokenExpireAt(token)
+  return expireAt === null || expireAt > Date.now()
+}
+
+let refreshPromise: Promise<string | null> | null = null
+
+function requestNewToken(token: string): Promise<string | null> {
+  if (!refreshPromise) {
+    refreshPromise = axios
+      .post<{ token?: string }>(
+        `${BASE_URL}/user/refresh_token`,
+        { token },
+        { headers: { Authorization: `Bearer ${token}` }, timeout: 30000 },
+      )
+      .then((response) => {
+        const next = response.data?.token
+        if (!next) return null
+        localStorage.setItem(JWT_KEY, next)
+        return next
+      })
+      .catch(() => null)
+      .finally(() => {
+        refreshPromise = null
+      })
+  }
+  return refreshPromise
+}
+
 const http = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL ?? '/api',
+  baseURL: BASE_URL,
   timeout: 30000,
   headers: { 'Content-Type': 'application/json' },
 })
 
-http.interceptors.request.use((config) => {
-  const token = localStorage.getItem(JWT_KEY)
+http.interceptors.request.use(async (config) => {
+  let token = localStorage.getItem(JWT_KEY)
   if (token) {
+    const expireAt = getTokenExpireAt(token)
+    if (expireAt && expireAt > Date.now() && expireAt - Date.now() <= REFRESH_THRESHOLD) {
+      token = (await requestNewToken(token)) ?? token
+    }
     config.headers.Authorization = `Bearer ${token}`
   }
   return config

@@ -1,7 +1,7 @@
 <!-- 该组件用于显示登录页面 -->
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { authendpointApi } from '../api/authEndpoints'
 import { JWT_KEY } from '../utils/request'
@@ -19,6 +19,7 @@ const showPassword = ref(false)
 const loading = ref(false)
 /** 路由实例，用于登录成功后跳转首页 */
 const router = useRouter()
+const route = useRoute()
 const { t } = useI18n()
 
 /* ============ 登录相关操作 ============ */
@@ -50,7 +51,12 @@ async function handleLogin() {
       password: password.value,
     })) as { token: string }
     localStorage.setItem(JWT_KEY, res.token)
-    router.push('/')
+    const redirect = route.query.redirect
+    const target =
+      typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')
+        ? redirect
+        : '/'
+    router.replace(target)
   } catch (error) {
     const err = error as { response?: { data?: { detail?: string } }; message?: string }
     alert(err.response?.data?.detail || err.message || t('login.failed'))

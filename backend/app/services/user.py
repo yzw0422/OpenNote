@@ -30,7 +30,7 @@ async def register_user(db: AsyncSession, request: RegisterRequest):
    stmt = select(User).where((User.username == request.username) or (User.email == request.email) or (User.telephone == request.telephone))
    result = await db.execute(stmt)
    user = result.scalar_one_or_none()
-   if  user:
+   if user:
       raise HTTPException(status_code=400, detail="用户名或者邮箱或者手机号已存在")
    add_user = User(username=request.username, email=request.email,telephone= request.telephone,password= hash_password(request.password))
    db.add(add_user)
