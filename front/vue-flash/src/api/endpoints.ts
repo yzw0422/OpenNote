@@ -5,6 +5,10 @@ export const endpoints = {
   knowledgeDeleteFilename: '/knowledge/delete/filename',
   knowledgeClean: '/knowledge/clean',
   knowledgeUploadStream: '/knowledge/add/multiple/stream',
+  knowledgeMd5List: '/knowledge/md5/list',
+  knowledgeMd5Clear: '/knowledge/md5/clear',
+  knowledgeMd5Delete: (md5: string) => `/knowledge/md5/delete/${md5}`,
+  knowledgeMd5Detail: (md5: string) => `/knowledge/md5/${md5}`,
 
   // 每日回顾
   reviewToday: '/review/today',

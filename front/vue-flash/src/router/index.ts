@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { isTokenValid } from '@/utils/request'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -17,6 +18,7 @@ const router = createRouter({
       path: '/',
       component: () => import('@/layout/index.vue'),
       redirect: '/notes',
+      meta: { requiresAuth: true },
       children: [
         { path: 'notes', name: 'notes', component: () => import('@/views/NoteList.vue') },
         { path: 'chat', name: 'chat', component: () => import('@/views/AIchat.vue') },
@@ -30,6 +32,17 @@ const router = createRouter({
       ],
     },
   ],
+})
+
+router.beforeEach((to) => {
+  const loggedIn = isTokenValid()
+  if (to.meta.requiresAuth && !loggedIn) {
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
+  if (loggedIn && (to.name === 'login' || to.name === 'register')) {
+    return { name: 'notes' }
+  }
+  return true
 })
 
 export default router

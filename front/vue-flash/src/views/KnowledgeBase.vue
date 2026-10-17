@@ -1,17 +1,25 @@
 <!-- 知识库管理页面：文档上传、列表、详情与删除 -->
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { knowledgeApi } from '@/api/knowledge'
 import { uploadKnowledgeFiles } from '@/utils/knowledgeUpload'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import KnowledgeDetailDrawer from '@/components/KnowledgeDetailDrawer.vue'
+import KnowledgeMd5Dialog from '@/components/KnowledgeMd5Dialog.vue'
+import ToastMessage from '@/components/ToastMessage.vue'
 import type { KnowledgeDocument, KnowledgeSSEMessage } from '@/types'
 
 const { t } = useI18n()
 
-/** 允许上传的文件后缀 */
-const ACCEPT = '.pdf,.txt,.md,.markdown,.doc,.docx,.ppt,.pptx'
+/** 允许上传的文件后缀（与后端 document.yaml 保持一致） */
+const ACCEPT = '.pdf,.txt,.md,.docx,.pptx'
+/** 单文件大小上限，与后端 MAX_FILE_SIZE 一致 */
+const MAX_FILE_SIZE = 20 * 1024 * 1024
+/** 单批次总大小上限，与后端 MAX_FOLDER_SIZE 一致 */
+const MAX_FOLDER_SIZE = 200 * 1024 * 1024
+/** 文档列表每页条数 */
+const PAGE_SIZE = 8
 
 /** 上传项状态 */
 type UploadStatus = 'pending' | 'uploading' | 'success' | 'fail'
@@ -32,8 +40,16 @@ const dragging = ref(false)
 
 const uploadFiles = ref<UploadItem[]>([])
 const showClean = ref(false)
+const showMd5 = ref(false)
 const deleteTarget = ref<KnowledgeDocument | null>(null)
 const detailFilename = ref<string | null>(null)
+/** 文档搜索关键词 */
+const search = ref('')
+/** 当前页码（从 1 开始） */
+const page = ref(1)
+/** 顶部轻提示 */
+const toast = ref<{ message: string; type: 'success' | 'error' }>({ message: '', type: 'error' })
+let toastTimer: ReturnType<typeof setTimeout> | undefined
 
 let uploadController: AbortController | null = null
 
@@ -41,6 +57,42 @@ const count = computed(() => docs.value.length)
 const allUploadDone = computed(
   () => uploadFiles.value.length > 0 && uploadFiles.value.every((u) => u.status === 'success'),
 )
+/** 是否有排队中或上传中的文件，用于显示“取消上传” */
+const hasActiveUpload = computed(() =>
+  uploadFiles.value.some((u) => u.status === 'pending' || u.status === 'uploading'),
+)
+/** 失败文件数量，用于显示“重试失败文件” */
+const failedCount = computed(() => uploadFiles.value.filter((u) => u.status === 'fail').length)
+/** 按文件名筛选后的文档 */
+const filteredDocs = computed(() => {
+  const keyword = search.value.trim().toLowerCase()
+  if (!keyword) return docs.value
+  return docs.value.filter((doc) => doc.filename.toLowerCase().includes(keyword))
+})
+/** 总页数，至少为 1 */
+const pageCount = computed(() => Math.max(1, Math.ceil(filteredDocs.value.length / PAGE_SIZE)))
+/** 当前页的文档 */
+const pagedDocs = computed(() =>
+  filteredDocs.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE),
+)
+
+watch(search, () => {
+  page.value = 1
+})
+watch(pageCount, (value) => {
+  if (page.value > value) page.value = value
+})
+
+/** 显示一条自动消失的轻提示 */
+function showToast(message: string, type: 'success' | 'error' = 'error') {
+  toast.value = { message, type }
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => {
+    toast.value = { message: '', type }
+  }, 3000)
+}
+
+onUnmounted(() => clearTimeout(toastTimer))
 
 /** 拉取知识库文档列表 */
 async function loadDocs() {
@@ -48,8 +100,9 @@ async function loadDocs() {
   try {
     const data = await knowledgeApi.list()
     docs.value = data.documents
+    page.value = 1
   } catch {
-    alert(t('knowledge.loadFailed'))
+    showToast(t('knowledge.loadFailed'))
   } finally {
     loading.value = false
   }
@@ -90,18 +143,36 @@ function handleProgress(msg: KnowledgeSSEMessage) {
     if (allUploadDone.value) uploadFiles.value = []
     return
   }
-  const item = uploadFiles.value.find((u) => u.file.name === msg.filename)
-  if (!item) return
+  if (msg.event_type === 'start') {
+    uploadFiles.value.forEach((item) => {
+      if (item.status === 'pending') item.status = 'uploading'
+    })
+    return
+  }
+  const item =
+    typeof msg.file_index === 'number'
+      ? uploadFiles.value[msg.file_index]
+      : uploadFiles.value.find((u) => u.file.name === msg.filename)
+  if (!item) {
+    // 没有 file_index 的错误（如整批文件超过总大小限制）标记全部未完成项
+    if (msg.event_type === 'error') {
+      markFailed(msg.error_message ?? t('knowledge.uploadFailed'))
+    }
+    return
+  }
 
-  if (msg.event_type === 'processing') {
-    item.status = 'uploading'
-    item.progress = msg.progress ?? item.progress
+  if (msg.event_type === 'error') {
+    item.status = 'fail'
+    item.error = msg.error_message ?? t('knowledge.uploadFailed')
   } else if (msg.event_type === 'completed') {
     item.status = 'success'
     item.progress = 100
-  } else if (msg.event_type === 'error') {
-    item.status = 'fail'
-    item.error = msg.error_message ?? t('knowledge.uploadFailed')
+  } else if (msg.event_type === 'slicing_completed' || msg.event_type === 'writing') {
+    item.status = 'uploading'
+    item.progress = msg.progress ?? item.progress
+  } else if (msg.event_type === 'processing') {
+    item.status = 'uploading'
+    item.progress = msg.progress ?? item.progress
   }
 }
 
@@ -115,16 +186,41 @@ function markFailed(message: string) {
   })
 }
 
-/** 开始上传：过滤不支持的文件并消费 SSE 进度流 */
+/** 取消当前批次的 SSE 请求，未完成项标记为失败以便重试 */
+function cancelUpload() {
+  uploadController?.abort()
+  uploadController = null
+  markFailed(t('knowledge.cancelled'))
+}
+
+/** 重新上传所有失败的文件 */
+function retryFailed() {
+  const files = uploadFiles.value.filter((item) => item.status === 'fail').map((item) => item.file)
+  if (files.length) void startUpload(files)
+}
+
+/** 开始上传：过滤不支持/超限文件并消费 SSE 进度流 */
 async function startUpload(files: File[]) {
   const supported = files.filter((file) => isSupported(file.name))
-  if (supported.length < files.length) alert(t('knowledge.unsupported'))
+  if (supported.length < files.length) showToast(t('knowledge.unsupported'))
   if (!supported.length) return
+
+  // 单文件大小校验，超限文件跳过；其余合法文件继续上传
+  const validFiles = supported.filter((file) => file.size <= MAX_FILE_SIZE)
+  if (validFiles.length < supported.length) showToast(t('knowledge.fileTooLarge'))
+  if (!validFiles.length) return
+
+  // 整批总大小校验，和后端 MAX_FOLDER_SIZE 保持一致
+  const totalSize = validFiles.reduce((sum, file) => sum + file.size, 0)
+  if (totalSize > MAX_FOLDER_SIZE) {
+    showToast(t('knowledge.totalTooLarge'))
+    return
+  }
 
   uploadController?.abort()
   uploadController = new AbortController()
 
-  uploadFiles.value = supported.map((file) => ({
+  uploadFiles.value = validFiles.map((file) => ({
     key: `${file.name}-${file.size}-${Math.random().toString(16).slice(2)}`,
     file,
     progress: 0,
@@ -134,7 +230,7 @@ async function startUpload(files: File[]) {
 
   try {
     await uploadKnowledgeFiles(
-      supported,
+      validFiles,
       {
         onProgress: handleProgress,
         onError: (message) => markFailed(message || t('knowledge.uploadFailed')),
@@ -159,8 +255,9 @@ async function confirmDelete() {
   try {
     await knowledgeApi.deleteByFilename(target.filename)
     docs.value = docs.value.filter((doc) => doc.id !== target.id)
+    showToast(t('knowledge.deleteSuccess'), 'success')
   } catch {
-    alert(t('knowledge.deleteFailed'))
+    showToast(t('knowledge.deleteFailed'))
   }
 }
 
@@ -169,9 +266,15 @@ async function confirmClean() {
   try {
     await knowledgeApi.cleanAll()
     docs.value = []
+    showToast(t('knowledge.cleanSuccess'), 'success')
   } catch {
-    alert(t('knowledge.cleanFailed'))
+    showToast(t('knowledge.cleanFailed'))
   }
+}
+
+/** MD5 记录变更后，如果连带删除了文档就刷新列表 */
+function onMd5Changed(deleteDocuments: boolean) {
+  if (deleteDocuments) void loadDocs()
 }
 
 /** 格式化文件大小 */
@@ -182,7 +285,7 @@ function formatSize(size: number) {
 }
 
 /** 格式化创建时间 */
-function formatDate(value: string) {
+function formatDate(value: string | null) {
   if (!value) return ''
   return new Date(value).toLocaleString(undefined, {
     month: 'short',
@@ -191,16 +294,29 @@ function formatDate(value: string) {
     minute: '2-digit',
   })
 }
+
+/** 文档列表的副标题：分块数 + 创建时间，创建时间缺失时不显示分隔符 */
+function docMeta(doc: KnowledgeDocument) {
+  if (doc.chunk_count <= 0) return t('knowledge.parsing')
+  const chunkText = t('knowledge.chunkCount', { n: doc.chunk_count })
+  const timeText = formatDate(doc.created_at)
+  return timeText ? `${chunkText} · ${timeText}` : chunkText
+}
 </script>
 
 <template>
   <div class="kb">
     <div class="kb-head">
       <h1>{{ t('knowledge.title') }}</h1>
-      <button v-if="count" type="button" class="clean-btn" @click="showClean = true">
-        <span class="clean-icon" aria-hidden="true"></span>
-        {{ t('knowledge.cleanAll') }}
-      </button>
+      <div class="head-actions">
+        <button type="button" class="md5-btn" @click="showMd5 = true">
+          {{ t('knowledge.md5Title') }}
+        </button>
+        <button v-if="count" type="button" class="clean-btn" @click="showClean = true">
+          <span class="clean-icon" aria-hidden="true"></span>
+          {{ t('knowledge.cleanAll') }}
+        </button>
+      </div>
     </div>
 
     <!-- 拖拽 / 点击上传区域 -->
@@ -250,6 +366,19 @@ function formatDate(value: string) {
 
     <!-- 上传进度列表 -->
     <div v-if="uploadFiles.length" class="upload-list">
+      <div v-if="hasActiveUpload || failedCount" class="upload-toolbar">
+        <button
+          v-if="hasActiveUpload"
+          type="button"
+          class="upload-action"
+          @click="cancelUpload"
+        >
+          {{ t('knowledge.cancelUpload') }}
+        </button>
+        <button v-else type="button" class="upload-action" @click="retryFailed">
+          {{ t('knowledge.retryFailed') }}（{{ failedCount }}）
+        </button>
+      </div>
       <div v-for="item in uploadFiles" :key="item.key" class="upload-item">
         <span class="upload-state" :class="item.status">
           <svg
@@ -306,16 +435,24 @@ function formatDate(value: string) {
     <!-- 知识库文档列表 -->
     <div class="section">
       <div class="section-head">
-        <span class="section-title">{{ t('knowledge.sectionTitle') }}（{{ count }}）</span>
+        <span class="section-title">
+          {{ t('knowledge.sectionTitle') }}（{{ filteredDocs.length }}）
+        </span>
+        <input
+          v-model="search"
+          type="search"
+          class="search-input"
+          :placeholder="t('knowledge.searchPlaceholder')"
+        />
       </div>
 
       <div v-if="loading" class="skeleton-list">
         <div v-for="i in 3" :key="i" class="skeleton"></div>
       </div>
 
-      <div v-else-if="count" class="doc-list">
+      <div v-else-if="filteredDocs.length" class="doc-list">
         <div
-          v-for="doc in docs"
+          v-for="doc in pagedDocs"
           :key="doc.id"
           class="doc-item"
           @click="detailFilename = doc.filename"
@@ -339,11 +476,7 @@ function formatDate(value: string) {
           <div class="doc-info">
             <span class="doc-name">{{ doc.filename }}</span>
             <span class="doc-meta">
-              {{
-                doc.chunk_count > 0
-                  ? `${t('knowledge.chunkCount', { n: doc.chunk_count })} · ${formatDate(doc.created_at)}`
-                  : t('knowledge.parsing')
-              }}
+              {{ docMeta(doc) }}
             </span>
           </div>
           <button
@@ -365,7 +498,20 @@ function formatDate(value: string) {
         </div>
       </div>
 
-      <div v-else class="empty">{{ t('knowledge.empty') }}</div>
+      <div v-else class="empty">
+        {{ count ? t('knowledge.noResults') : t('knowledge.empty') }}
+      </div>
+
+      <!-- 分页：仅超过一页时显示 -->
+      <div v-if="pageCount > 1" class="pager">
+        <button type="button" :disabled="page <= 1" @click="page--">
+          {{ t('knowledge.prevPage') }}
+        </button>
+        <span>{{ page }} / {{ pageCount }}</span>
+        <button type="button" :disabled="page >= pageCount" @click="page++">
+          {{ t('knowledge.nextPage') }}
+        </button>
+      </div>
     </div>
 
     <!-- 删除 / 清空确认弹窗 -->
@@ -392,6 +538,16 @@ function formatDate(value: string) {
 
     <!-- 文档详情抽屉 -->
     <KnowledgeDetailDrawer :filename="detailFilename" @close="detailFilename = null" />
+
+    <!-- MD5 去重记录管理 -->
+    <KnowledgeMd5Dialog
+      v-model:open="showMd5"
+      @changed="onMd5Changed"
+      @notify="showToast"
+    />
+
+    <!-- 轻提示 -->
+    <ToastMessage :message="toast.message" :type="toast.type" />
   </div>
 </template>
 
@@ -414,6 +570,33 @@ function formatDate(value: string) {
       font-weight: 500;
       color: var(--text-primary);
       margin: 0;
+    }
+
+    .head-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .md5-btn {
+      flex-shrink: 0;
+      padding: 8px 16px;
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      background-color: transparent;
+      font-family: 'Noto Sans SC';
+      font-size: 14px;
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition:
+        color 0.2s,
+        background-color 0.2s;
+
+      &:hover {
+        color: var(--text-primary);
+        background-color: var(--bg-hover);
+      }
     }
 
     .clean-btn {
@@ -524,6 +707,32 @@ function formatDate(value: string) {
     gap: 8px;
     margin-top: 16px;
 
+    .upload-toolbar {
+      display: flex;
+      justify-content: flex-end;
+    }
+
+    .upload-action {
+      padding: 6px 14px;
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      background-color: transparent;
+      font-family: 'Noto Sans SC';
+      font-size: 13px;
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition:
+        color 0.2s,
+        border-color 0.2s,
+        background-color 0.2s;
+
+      &:hover {
+        color: var(--text-primary);
+        border-color: var(--text-secondary);
+        background-color: var(--bg-hover);
+      }
+    }
+
     .upload-item {
       display: flex;
       align-items: center;
@@ -618,6 +827,10 @@ function formatDate(value: string) {
     overflow: hidden;
 
     .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
       padding: 16px 20px;
       border-bottom: 1px solid var(--border-color);
 
@@ -626,6 +839,26 @@ function formatDate(value: string) {
         font-size: 17px;
         line-height: 20px;
         color: var(--text-primary);
+      }
+
+      .search-input {
+        width: 200px;
+        padding: 7px 12px;
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        background-color: transparent;
+        font-family: 'Noto Sans SC';
+        font-size: 13px;
+        color: var(--text-primary);
+        outline: none;
+
+        &::placeholder {
+          color: var(--text-muted);
+        }
+
+        &:focus {
+          border-color: var(--accent);
+        }
       }
     }
 
@@ -719,6 +952,42 @@ function formatDate(value: string) {
       font-family: Noto Sans SC;
       font-size: 14px;
       color: var(--text-muted);
+    }
+
+    .pager {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 14px 20px;
+      border-top: 1px solid var(--border-color);
+
+      button {
+        padding: 6px 12px;
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        background-color: transparent;
+        font-family: 'Noto Sans SC';
+        font-size: 13px;
+        color: var(--text-secondary);
+        cursor: pointer;
+
+        &:hover:not(:disabled) {
+          color: var(--text-primary);
+          background-color: var(--bg-hover);
+        }
+
+        &:disabled {
+          opacity: 0.45;
+          cursor: not-allowed;
+        }
+      }
+
+      span {
+        font-family: 'Noto Sans SC';
+        font-size: 12px;
+        color: var(--text-muted);
+      }
     }
   }
 }

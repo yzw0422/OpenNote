@@ -21,7 +21,7 @@ export interface KnowledgeDocument {
   file_type: string
   status: string
   chunk_count: number
-  created_at: string
+  created_at: string | null
 }
 
 /** 知识库文档分块 */
@@ -49,6 +49,20 @@ export interface KnowledgeDocumentDetail {
 /** 知识库列表接口返回数据 */
 export interface KnowledgeListData {
   documents: KnowledgeDocument[]
+  total_count: number
+}
+
+/** MD5 去重记录 */
+export interface KnowledgeMd5Record {
+  filename: string | null
+  md5: string
+  original_filename: string | null
+  upload_time: string | null
+}
+
+/** MD5 去重记录列表 */
+export interface KnowledgeMd5ListData {
+  records: KnowledgeMd5Record[]
   total_count: number
 }
 
@@ -80,11 +94,24 @@ export interface ReviewListData {
 
 /** 知识库上传 SSE 事件 */
 export interface KnowledgeSSEMessage {
-  event_type: 'processing' | 'completed' | 'error' | 'finish'
+  event_type:
+    | 'start'
+    | 'processing'
+    | 'slicing_completed'
+    | 'writing'
+    | 'completed'
+    | 'error'
+    | 'finish'
   filename?: string
   progress?: number
   current?: number
   total?: number
+  total_files?: number
+  file_index?: number
+  step?: string
+  chunk_count?: number
+  success_count?: number
+  failed_count?: number
   message?: string
   md5?: string
   knowledge_id?: string
