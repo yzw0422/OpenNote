@@ -1,15 +1,15 @@
 """
 笔记模板
 """
-from core.rate_limit import rate_limit
-from core.success_response import success_response
-from db.db_config import get_db
+from app.core.rate_limit import rate_limit
+from app.core.success_response import success_response
+from app.db.db_config import get_db
 from fastapi import Depends
 from fastapi.routing import APIRouter
-from schema.models import NoteTemplateCreate, NoteTemplateReorder, NoteTemplateUpdate
-from services.note_template_service import get_note_template_service
+from app.schema.models import NoteTemplateCreate, NoteTemplateReorder, NoteTemplateUpdate
+from app.services.note_template_service import get_note_template_service
 from sqlalchemy.ext.asyncio import AsyncSession
-from utils.auth_utils import get_current_user_id
+from app.utils.auth_utils import get_current_user_id
 
 note_template_router = APIRouter(prefix="/note_template",tags=["note_template"])
 

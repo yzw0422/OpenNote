@@ -26,6 +26,15 @@ def create_chat_openai(model:str,
         }
     )
 
+
+def _mask_model_config(config: dict) -> dict:
+    """日志中隐藏 API Key，避免凭据泄露。"""
+    return {
+        **config,
+        "api_key": "***" if config.get("api_key") else None,
+    }
+
+
 def _resolve_openai_config(
         model_env:str,
         base_url_env:str ="OPENAI_BASE_URL",
@@ -87,7 +96,7 @@ class ChatModelFactory(BaseModelFactory):
     def generator(self)-> Embeddings | BaseChatModel | None:
         """根据 OPENAI_* 配置生成 OpenAI 模型实例"""
         cfg = resolve_chat_config()
-        logger.info(f"ChatModelFactory generator: {cfg}")
+        logger.info(f"ChatModelFactory generator: {_mask_model_config(cfg)}")
         return create_chat_openai(
             model=cfg["model"],
             api_key=cfg["api_key"],
@@ -102,14 +111,14 @@ class EmbedModelFactory(BaseModelFactory):
         """根据 EMBED_* 环境变量生成嵌入模型（统一OPENAI 兼容/v1/embddings）"""
 
         from langchain_openai import OpenAIEmbeddings
-        cfg = resolve_chat_config()
+        cfg = resolve_embed_config()
         if not (cfg["model"] and cfg["api_key"]):
             raise ValueError(
                 "嵌入模型配置不完整：请同时提供 EMBED_BASE_URL 与 EMBED_API_KEY；"
                 "或二者都留空以整体回落 OPENAI_BASE_URL/OPENAI_API_KEY。"
                 "避免跨供应商混用凭据（如只配了 EMBED_BASE_URL 却用对话的 OPENAI_API_KEY）。"
             )
-        logger.info(f"EmbedModelFactory generator: {cfg}")
+        logger.info(f"EmbedModelFactory generator: {_mask_model_config(cfg)}")
         return OpenAIEmbeddings(
             model=cfg["model"],
             api_key=cfg["api_key"],

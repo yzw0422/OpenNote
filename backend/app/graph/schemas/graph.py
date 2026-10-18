@@ -11,7 +11,7 @@ class TypeIn(BaseModel):
 
 class EntityType(BaseModel):
     id: str
-    user_id: str
+    user_id: str | None = None
     name: str
     display_name: str
     color: str

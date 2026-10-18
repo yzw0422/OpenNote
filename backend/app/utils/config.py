@@ -1,6 +1,6 @@
-from backend.app.core.logger_handler import logger
-from backend.app.utils.config_handler import load_config
-from backend.app.utils.path_tool import get_abstract_path
+from app.core.logger_handler import logger
+from app.utils.config_handler import load_config
+from app.utils.path_tool import get_abstract_path
 
 document_config = load_config(config_path=get_abstract_path('app/config/document.yaml'))
 prompt_config = load_config(config_path=get_abstract_path('app/config/prompt.yaml'))

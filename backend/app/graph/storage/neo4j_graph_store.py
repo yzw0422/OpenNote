@@ -96,13 +96,13 @@ class Neo4jGraphStore(GraphStore):
     async def upsert_entity(self,user_id:str,entity:EntityIn)->Entity:
         """按名称去重 upsert: 精确命名或别名命中则并入（列表并集、confidence 取max）,否则新建。"""
         rows = await self._run(
-            "MATCH (e:Entity) where e.user_id = :user_id AND e.name = $name return e LIMIT 1",
+            "MATCH (e:Entity) WHERE e.user_id = $user_id AND e.name = $name RETURN e LIMIT 1",
             {"user_id":user_id,"name":entity.name}
         )
         if not rows:
             """别名可能命中"""
             rows = await self._run(
-                "MATCH (e:Entity) where e.user_id =$user_id AND %name IN coalesce(e.aliases,[]) return e LIMIT 1",
+                "MATCH (e:Entity) WHERE e.user_id = $user_id AND $name IN coalesce(e.aliases,[]) RETURN e LIMIT 1",
                 {"user_id":user_id,"name":entity.name}
 
             )
@@ -114,13 +114,16 @@ class Neo4jGraphStore(GraphStore):
                 "name":node["name"],
                 "display_name":entity.display_name or node.get("display_name") or node["name"],
                 "type_id":entity.type_id or node.get("type_id"),
+                "description":entity.description or node.get("description"),
                 "aliases":_union(entity.aliases,node.get("aliases")),
                 "confidence":max(entity.confidence,node.get("confidence",0.0)),
                 "source_note_ids":_union(entity.source_note_ids,node.get("source_note_ids")),
             }
             await  self._run(
-                "MATCH (e:Entity {id:$id}) SET e.display_name = $display_name ,e.type_id = $type_id,"
-                "e.description = $description,e.aliases = $aliases,e.confidence = $confidence,e.source_note_ids = $source_note_ids",
+                "MATCH (e:Entity {id:$id,user_id:$user_id}) "
+                "SET e.display_name = $display_name, e.type_id = $type_id, "
+                "e.description = $description, e.aliases = $aliases, "
+                "e.confidence = $confidence, e.source_note_ids = $source_note_ids",
                 merged
 
             )
@@ -296,7 +299,7 @@ class Neo4jGraphStore(GraphStore):
     async def delete_relation(self,user_id:str,relation_id:str):
         """删除一个 RELATES_TO 关系"""
         await self._run(
-            "MATCH ()->(r:RELATES_TO {id:$relation_id,user_id:$user_id})->() DELETE  r",
+            "MATCH ()-[r:RELATES_TO {id:$relation_id,user_id:$user_id}]->() DELETE r",
             {"user_id":user_id,"relation_id":relation_id}
         )
 
@@ -375,6 +378,10 @@ class Neo4jGraphStore(GraphStore):
 
             )
         return links
+
+    async def get_entity_notes(self,user_id:str,entity_id:str)->list[EntityNoteLink]:
+        """实现 GraphStore 接口：获取提及实体的笔记/文档。"""
+        return await self.get_entity_sources(user_id,entity_id)
 
     async def get_note_graph(self,user_id:str,note_id:str):
         """笔记子图：双链相邻笔记+它们MENTIONS 的实体+实体间 RELATED_TO 关系"""
@@ -543,7 +550,7 @@ class Neo4jGraphStore(GraphStore):
         """用户可见类型的列表；系统预制类型在此惰性种入（首次调用自动补齐）"""
         # 惰性种入系统预置列表（MERGE 键包含 is_system,不会误用用户名类型）
         await self._run(
-            "UNWIND $rows as row MERGE (t:EntityType {name:row.name,is_system:true}))"
+            "UNWIND $rows as row MERGE (t:EntityType {name:row.name,is_system:true}) "
             "ON CREATE SET t.id = randomUUID(),t.display_name = row.display_name,t.color = row.color",
             {"rows":[{"name":name,"display_name":disp,"color":name} for name,disp in _SYSTEM_TYPES]}
         )
@@ -617,7 +624,7 @@ class Neo4jGraphStore(GraphStore):
         """莫来源此前关联的实体 id(source_note_ids 成员)——重抽后收缩引用的候选集。"""
         rows = await  self._run(
             "MATCH (e:Entity) where e.user_id = $user_id and $sid in coalesce(e.source_note_ids,[]) "
-                "RETURN collect(DISTINCT e.id) AS ids)",
+                "RETURN collect(DISTINCT e.id) AS ids",
             {"user_id":user_id,"sid":source_id}
         )
         return list(rows[0]['ids'] or []) if rows else []
@@ -629,14 +636,14 @@ class Neo4jGraphStore(GraphStore):
         """
         if source_type =="doc":
             await self._run(
-                "MERGE (d:Doc {id:$source_id,user_id:$user_id})"
-                "ON CREATE SET d.created_at = timestamp()"
+                "MERGE (d:Doc {id:$source_id,user_id:$user_id}) "
+                "ON CREATE SET d.created_at = timestamp() "
                 "SET d.filename = $title",
                 {"source_id":source_id,"title":title,"user_id":user_id}
             )
         else:
             await self._run(
-                "MERGE (n:Note {id:$source_id,user_id:$user_id})"
+                "MERGE (n:Note {id:$source_id,user_id:$user_id}) "
                 "SET n.title = $title",
                 {"source_id":source_id,"title":title,"user_id":user_id}
             )
@@ -660,11 +667,12 @@ class Neo4jGraphStore(GraphStore):
         if not rows:
             return
         await self._run(
-            "UNWIND $rows as row"
-            "MERGE (c:Chunk {id:row.id,user_id:row.user_id}})"
-            "SET c.kind=row.kind,c.source_id=row.source_id"
-            "c.source_name=row.source_name,c.chunk_index=row.chunk_index,c.text=row.text"
-            "c.embedding=row.embedding,c.page=row.page,c.image_path=row.image_paths",
+            "UNWIND $rows AS row "
+            "MERGE (c:Chunk {id:row.id,user_id:row.user_id}) "
+            "SET c.kind=row.kind, c.source_id=row.source_id, "
+            "c.source_name=row.source_name, c.chunk_index=row.chunk_index, "
+            "c.text=row.text, c.embedding=row.embedding, "
+            "c.page=row.page, c.image_paths=row.image",
             {"rows":rows}
         )
     async def delete_chunks_by_source(self,user_id:str,source_type:str,source_id:str)->None:
@@ -686,13 +694,13 @@ class Neo4jGraphStore(GraphStore):
         await self._tx(
             (
                 "MATCH (src) where (src:Note or src:Doc) and src.id =$sid and src.user_id = $user_id "
-                "MATCH (src)-[:MENTIONS]->() delete m",
+                "MATCH (src)-[m:MENTIONS]->() DELETE m",
                 {"sid":source_id,"user_id":user_id}
             ),
             (
-                "UNWIND $rows as row"
-                "MATCH (src) where (src:Note or src:Doc) and src.id =$sid and src.user_id = $user_id"
-                "MATCH (e:Entity {id:row.entity_id,user_id:$user_id}})"
+                "UNWIND $rows AS row "
+                "MATCH (src) WHERE (src:Note OR src:Doc) AND src.id=$sid AND src.user_id=$user_id "
+                "MATCH (e:Entity {id:row.entity_id,user_id:$user_id}) "
                 "CREATE (src)-[:MENTIONS {id:randomUUID(),mention_count:row.mention_count,context:row.context}]->(e)",
                 {"sid":source_id,"user_id":user_id,"rows":rows}
             )
@@ -709,14 +717,14 @@ class Neo4jGraphStore(GraphStore):
         rows = [row for row in rows if row["chunk_ids"]]
         await self._tx(
             (
-                "MATCH (c:Chunk {user_id:$user_id,kind:$kind,source_id:$source_id})-[:MENTIONS]->() DELETE m",
+                "MATCH (c:Chunk {user_id:$user_id,kind:$kind,source_id:$source_id})-[m:MENTIONS]->() DELETE m",
                 {"user_id":user_id,"kind":source_type,"source_id":source_id}
             ),
             (
-                "UNWIND $rows as row"
-                "MATCH (c:Chunk) where c.id in row.chunk_ids and c.user_id = $user_id"
-                "MATCH (e:Entity {id:row.entity_id,user_id:$user_id})"
-                "CREATE (c)-[:MENTIONS ]->(e)",
+                "UNWIND $rows AS row "
+                "MATCH (c:Chunk) WHERE c.id IN row.chunk_ids AND c.user_id=$user_id "
+                "MATCH (e:Entity {id:row.entity_id,user_id:$user_id}) "
+                "CREATE (c)-[:MENTIONS]->(e)",
                 {"rows":rows,"user_id":user_id}
             )
             )
@@ -724,7 +732,7 @@ class Neo4jGraphStore(GraphStore):
                                         rels: list[dict]) -> None:
         """按来源溯源替换 RELATES_TO；先删该来源此前建的边再插入本轮关系"""
         await self._run(
-            "MATCH () -[r:RELATES_TO]-> ()"
+            "MATCH ()-[r:RELATES_TO]->() "
             "where r.user_id=$user_id and r.source_id=$source_id and r.source_type=$source_type delete r",
             {"user_id":user_id,"source_id":source_id,"source_type":source_type}
         )
@@ -737,10 +745,13 @@ class Neo4jGraphStore(GraphStore):
             } for rel in rels
         ]
         await self._run(
-            "UNWIND $rows as row"
-            "MATCH (a:Entity {id:row.source_id,user_id:$user_id}),(b:Entity {id:row.target_id,user_id:$user_id})"
-            "MERGE (a)-[:r:RELATES_TO {id:randomUUID(),relation_type:row.relation_type,user_id:$user_id,"
-            "confidence:row.confidence,source_id:$source_id,source_type:$source_type}]->(b)",
+            "UNWIND $rows AS row "
+            "MATCH (a:Entity {id:row.source_id,user_id:$user_id}), "
+            "(b:Entity {id:row.target_id,user_id:$user_id}) "
+            "MERGE (a)-[r:RELATES_TO {source_id:$source_id, "
+            "source_type:$source_type,relation_type:row.relation_type}]->(b) "
+            "SET r.id=coalesce(r.id,randomUUID()), r.user_id=$user_id, "
+            "r.confidence=row.confidence",
             {"rows":rows,"user_id":user_id,"source_id":source_id,"source_type":source_type}
         )
     async def set_note_wiki_edges(self, user_id: str, note_id: str, links: list[dict]) -> None:
@@ -774,15 +785,16 @@ class Neo4jGraphStore(GraphStore):
         """
         limit = max(1,limit)
         pool = limit*2
-        kind_filter = "AND (size($kinds) == 0 or node.kind in $kinds)"
+        kind_filter = "(size($kinds) = 0 OR node.kind IN $kinds)"
         rrf:dict[str,float] = {}
         raw_scores:dict[str,dict] = {}
 
         if query_embedding:
             rows = await self._run(
-                "CALL db.index.vector.queryNodes('chunk_embedding_index',$k,$embedding)"
-                f"YIELD node,score where node.user_id = $user_id and {kind_filter}"
-                "RETURN node.id as id,score",
+                "CALL db.index.vector.queryNodes('chunk_embedding_index', $k, $embedding) "
+                "YIELD node, score "
+                f"WHERE node.user_id = $user_id AND {kind_filter} "
+                "RETURN node.id AS id, score",
                 {"k":pool,"embedding":query_embedding,"user_id":user_id,"kinds":kinds or []}
             )
             for rank, row in enumerate(rows, start=1):
@@ -794,9 +806,10 @@ class Neo4jGraphStore(GraphStore):
             cleaned = _LUCENE_SPECIALS.sub('',text_query).strip()
             if cleaned:
                 rows = await self._run(
-                    "CALL db.index.fulltext.queryNodes('chunk_text_index,$q)"
-                    f"YIELD node,score where node.user_id = $user_id and {kind_filter}"
-                    "RETURN node.id as id,score limit $k",
+                    "CALL db.index.fulltext.queryNodes('chunk_text_index', $q) "
+                    "YIELD node, score "
+                    f"WHERE node.user_id = $user_id AND {kind_filter} "
+                    "RETURN node.id AS id, score LIMIT $k",
                     {"k":pool,"q":cleaned,"user_id":user_id,"kinds":kinds or []}
                 )
                 for rank, row in enumerate(rows, start=1):
@@ -830,7 +843,7 @@ class Neo4jGraphStore(GraphStore):
         if not entity_ids:
             return []
         rows =await self._run(
-            "MATCH (c:Chunk)-[:MENTIONS]->(e:Entity)"
+            "MATCH (c:Chunk)-[:MENTIONS]->(e:Entity) "
             "where e.user_id = $user_id and e.id in $ids and c.user_id = $user_id return c limit $limit",
             {"user_id":user_id,"ids":entity_ids,"limit":limit}
         )
@@ -844,23 +857,25 @@ class Neo4jGraphStore(GraphStore):
     async def clear_source_data(self, user_id: str, source_type: str, source_id: str) -> list[str]:
         """删除源节点（连带来源级 MENTIONS 与 WIKI 边）、Chunk 及溯源关系；返回曾关联的实体 id。"""
         cand_rows = await self._run(
-            "MATCH (src)-[:MENTIONS]->(e:Entity)"
-            "where src.id=%sid and src.user_id=%uid and (src:Note or src:Doc)"
-            "RETURN DISTINCT e.id as eid",
+            "MATCH (src)-[:MENTIONS]->(e:Entity) "
+            "WHERE src.id=$sid AND src.user_id=$uid AND (src:Note OR src:Doc) "
+            "RETURN DISTINCT e.id AS eid",
             {"uid":user_id,"sid":source_id}
         )
         candidates = [row["eid"] for row in cand_rows]
         await self._tx(
             (
-                "MATCH (src) where (src:Note or src:Doc) and src.id=$sid and src.user_id=$uid DETACH DELETE src",
+                "MATCH (src) WHERE (src:Note OR src:Doc) AND src.id=$sid AND src.user_id=$uid DETACH DELETE src",
                 {"uid":user_id,"sid":source_id}
             ),
             (
-                "MATCH (c:Chunk) where c.user_id=$uid and c.kind=$kind and c.source_id=$sid DETACH DELETE c",
+                "MATCH (c:Chunk) WHERE c.user_id=$uid AND c.kind=$kind AND c.source_id=$sid DETACH DELETE c",
                 {"uid":user_id,"kind":source_type,"sid":source_id}
             ),
             (
-                "MATCH ()-[:WIKI]-> () where r.user_id=$uid and r.source_id = $sid delete r",
+                "MATCH ()-[r:WIKI]->() "
+                "WHERE r.user_id=$uid AND coalesce(r.source_note_id, r.source_id)=$sid "
+                "DELETE r",
                 {"uid":user_id,"sid":source_id}
             )
         )
@@ -872,11 +887,11 @@ class Neo4jGraphStore(GraphStore):
             return
 
         await self._run(
-            "UNWIND $ids as eid"
-            "MATCH (e:Entity {id:$eid,user_id:$uid})"
-            "SET e.source_note_ids =[x in coalesce(e.source_note_ids,[]) where x not in $removed]"
-            "with e where size(coalesce(e.source_note_ids,[])) = 0"
-            "AND NOT EXISTS {()-[:MENTIONS]->(e)}"
+            "UNWIND $ids AS eid "
+            "MATCH (e:Entity {user_id:$uid}) WHERE e.id = eid "
+            "SET e.source_note_ids = [x IN coalesce(e.source_note_ids,[]) WHERE NOT x IN $removed] "
+            "WITH e WHERE size(coalesce(e.source_note_ids,[])) = 0 "
+            "AND NOT EXISTS { MATCH ()-[:MENTIONS]->(e) } "
             "DETACH DELETE e",
             {"ids":list(dict.fromkeys(candidate_entity_ids,None)), "uid":user_id,"removed":list(removed_source_ids)}
         )
@@ -895,6 +910,6 @@ class Neo4jGraphStore(GraphStore):
         await self._tx(
             ("MATCH (d:Doc) where d.user_id = $uid DETACH DELETE d",{"uid":user_id}),
             ("MATCH (c:Chunk) where c.user_id=$uid and c.kind='doc' DETACH DELETE c",{"uid":user_id}),
-            ("MATCH ()-[:RELATES_TO]-> () where r.user_id=$uid and r.source_type='doc' delete r",{"uid":user_id})
+            ("MATCH ()-[r:RELATES_TO]->() WHERE r.user_id=$uid AND r.source_type='doc' DELETE r",{"uid":user_id})
         )
         return await self.sweep_orphan_entities(user_id,candidates,removed_doc_ids)

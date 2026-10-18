@@ -1,20 +1,24 @@
-import pathlib
+import sys
 import time
+from pathlib import Path
 
-from core.background_init import init_manager
-from core.rate_limit import RateLimitMiddleware
-from db.db_config import init_db, seed_test_user
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from app.core.background_init import init_manager
+from app.core.rate_limit import RateLimitMiddleware
+from app.db.db_config import init_db, seed_test_user
 from app.core.logger_handler import logger
-from db.redis_config import connect_redis, close_redis
+from app.db.redis_config import connect_redis, close_redis
 from fastapi import FastAPI,Request
-from dotenv import load_dotenv
-from services.database_session_manager import init_database_session_manager
+from app.services.database_session_manager import init_database_session_manager
 from starlette.middleware.cors import CORSMiddleware
 from starlette.staticfiles import StaticFiles
-from pathlib import Path
-from backend.app.router.user import router as user_router
-from backend.app.router.review import review_router
-from backend.app.router.health import health_router
+from app.router.user import router as user_router
+from app.router.review import review_router
+from app.router.health import health_router
 from app.router.note import note_router
 from app.router.graph import graph_router
 from app.router.chat import chat_router
@@ -34,9 +38,6 @@ app.include_router(note_router)
 app.include_router(note_template_router)
 app.include_router(knowledge_router)
 app.include_router(file_router)
-#加载环境变量
-
-load_dotenv()
 
 
 # 集成限流中间件
@@ -60,7 +61,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-media_dir = Path.cwd().parent.parent / "media"
+media_dir = BACKEND_ROOT / "media"
 Path(media_dir).mkdir(parents=True, exist_ok=True)
 app.mount("/media",StaticFiles(directory=media_dir),name="media")
 

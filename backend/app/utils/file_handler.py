@@ -4,22 +4,21 @@ import asyncio
 import hashlib
 import os
 import sys
+import zipfile
+from xml.etree import ElementTree
 
 import aiofiles
 
 from langchain_community.document_loaders import (
        PyPDFLoader,
        TextLoader,
-        UnstructuredMarkdownLoader,
-        UnstructuredPDFLoader,
-UnstructuredPowerPointLoader
+       UnstructuredPDFLoader,
 )
 
 from langchain_core.documents import Document
 
 from app.core.logger_handler import logger
 from app.utils.path_tool import get_abstract_path
-from sqlalchemy.util import await_only
 
 
 class FontBBoxStreamFilter:
@@ -33,6 +32,76 @@ class FontBBoxStreamFilter:
         self.stream.flush()
 
 sys.stderr = FontBBoxStreamFilter(sys.stderr)
+
+
+def _read_docx_text(file_path: str) -> list[Document]:
+    """从标准 DOCX 容器中提取段落文本，避免依赖额外的 Word 解析库。"""
+    with zipfile.ZipFile(file_path) as archive:
+        document_xml = archive.read("word/document.xml")
+
+    root = ElementTree.fromstring(document_xml)
+    word_namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    paragraphs: list[str] = []
+    for paragraph in root.iter(f"{{{word_namespace}}}p"):
+        parts: list[str] = []
+        for node in paragraph.iter():
+            if node.tag == f"{{{word_namespace}}}t":
+                parts.append(node.text or "")
+            elif node.tag == f"{{{word_namespace}}}tab":
+                parts.append("\t")
+            elif node.tag in {
+                f"{{{word_namespace}}}br",
+                f"{{{word_namespace}}}cr",
+            }:
+                parts.append("\n")
+        text = "".join(parts).strip()
+        if text:
+            paragraphs.append(text)
+
+    content = "\n".join(paragraphs)
+    if not content.strip():
+        return []
+    return [Document(page_content=content, metadata={"source": file_path})]
+
+
+def _read_pptx_text(file_path: str) -> list[Document]:
+    """从标准 PPTX 容器中按页提取文本，避免依赖额外的 PPT 解析库。"""
+    drawing_namespace = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    documents: list[Document] = []
+
+    with zipfile.ZipFile(file_path) as archive:
+        slide_names = [
+            name
+            for name in archive.namelist()
+            if name.startswith("ppt/slides/slide") and name.endswith(".xml")
+        ]
+        slide_names.sort(
+            key=lambda name: int(name.removeprefix("ppt/slides/slide").removesuffix(".xml"))
+        )
+        for slide_name in slide_names:
+            root = ElementTree.fromstring(archive.read(slide_name))
+            paragraphs: list[str] = []
+            for paragraph in root.iter(f"{{{drawing_namespace}}}p"):
+                parts: list[str] = []
+                for node in paragraph.iter():
+                    if node.tag == f"{{{drawing_namespace}}}t":
+                        parts.append(node.text or "")
+                    elif node.tag == f"{{{drawing_namespace}}}tab":
+                        parts.append("\t")
+                    elif node.tag == f"{{{drawing_namespace}}}br":
+                        parts.append("\n")
+                text = "".join(parts).strip()
+                if text:
+                    paragraphs.append(text)
+            if paragraphs:
+                documents.append(
+                    Document(
+                        page_content="\n".join(paragraphs),
+                        metadata={"source": file_path, "page": len(documents) + 1},
+                    )
+                )
+
+    return documents
 
 async def get_file_md5_hex(file_path:str)->str:
     """获取文件md5值"""
@@ -139,8 +208,7 @@ async def word_loader(file_path:str)->list[Document]:
 
     abs_file_path = get_abstract_path(file_path) if not os.path.isabs(file_path) else file_path
     try:
-        loader = TextLoader(abs_file_path,encoding="utf-8")
-        return await asyncio.to_thread(loader.load)
+        return await asyncio.to_thread(_read_docx_text, abs_file_path)
     except Exception as e:
         logger.error(f"【文件加载】加载WORD文件 {abs_file_path} 失败，原因：{e}")
         return []
@@ -152,12 +220,7 @@ async def markdown_loader(file_path:str)->list[Document]:
     :return: Markdown文件内容
     """
     abs_file_path = get_abstract_path(file_path) if not os.path.isabs(file_path) else file_path
-    try:
-        loader = UnstructuredMarkdownLoader(abs_file_path,encoding="utf-8")
-        return await asyncio.to_thread(loader.load)
-    except Exception as e:
-        logger.error(f"【文件加载】加载Markdown文件 {abs_file_path} 失败，原因：{e}")
-        return []
+    return await txt_loader(abs_file_path)
 
 async def ppt_loader(file_path:str)->list[Document]:
     """
@@ -167,8 +230,7 @@ async def ppt_loader(file_path:str)->list[Document]:
     """
     abs_file_path = get_abstract_path(file_path) if not os.path.isabs(file_path) else file_path
     try:
-        loader = UnstructuredPowerPointLoader(abs_file_path)
-        return await asyncio.to_thread(loader.load)
+        return await asyncio.to_thread(_read_pptx_text, abs_file_path)
     except Exception as e:
         logger.error(f"【文件加载】加载PowerPT文件 {abs_file_path} 失败，原因：{e}")
         return []
@@ -250,8 +312,7 @@ def word_loader_sync(file_path: str) -> list[Document]:
     """
     abs_file_path = get_abstract_path(file_path) if not os.path.isabs(file_path) else file_path
     try:
-        loader = TextLoader(abs_file_path, encoding='utf-8')
-        return loader.load()
+        return _read_docx_text(abs_file_path)
     except Exception as e:
         logger.error(f"【WORD文件加载】加载文件 {abs_file_path} 时出错: {e}")
         return []
@@ -264,12 +325,7 @@ def markdown_loader_sync(file_path: str) -> list[Document]:
     :return: Markdown文件内容
     """
     abs_file_path = get_abstract_path(file_path) if not os.path.isabs(file_path) else file_path
-    try:
-        loader = UnstructuredMarkdownLoader(abs_file_path, mode="single")
-        return loader.load()
-    except Exception as e:
-        logger.error(f"【Markdown文件加载】加载文件 {abs_file_path} 时出错: {e}")
-        return []
+    return txt_loader_sync(abs_file_path)
 
 
 def ppt_loader_sync(file_path: str) -> list[Document]:
@@ -280,8 +336,7 @@ def ppt_loader_sync(file_path: str) -> list[Document]:
     """
     abs_file_path = get_abstract_path(file_path) if not os.path.isabs(file_path) else file_path
     try:
-        loader = UnstructuredPowerPointLoader(abs_file_path, mode="single")
-        return loader.load()
+        return _read_pptx_text(abs_file_path)
     except Exception as e:
         logger.error(f"【PPT文件加载】加载文件 {abs_file_path} 时出错: {e}")
         return []

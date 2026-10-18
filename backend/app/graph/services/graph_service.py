@@ -11,22 +11,22 @@ import json
 import uuid
 
 import numpy as np
-from db.db_config import AsyncSessionLocal
-from graph.extraction.chunk_matcher import build_text_chunks, match_entities_in_chunks
-from graph.schemas.graph import EntityIn
-from graph.services.event_bus import event_bus
-from graph.storage import get_graph_store
+from app.db.db_config import AsyncSessionLocal
+from app.graph.extraction.chunk_matcher import build_text_chunks, match_entities_in_chunks
+from app.graph.schemas.graph import EntityIn
+from app.graph.services.event_bus import event_bus
+from app.graph.storage import get_graph_store
 from app.models.graph import GraphExtractLog, GraphBuildTask
 from neo4j.exceptions import Neo4jError
 from sqlalchemy import delete
 from sqlalchemy import select
-from graph.storage.neo4j_client import GraphUnavailableError
+from app.graph.storage.neo4j_client import GraphUnavailableError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logger_handler import logger
 from app.models.note import Note
-from graph.extraction.link_parser import parse_links
-from graph.extraction.entity_extractor import extract_entities
+from app.graph.extraction.link_parser import parse_links
+from app.graph.extraction.entity_extractor import extract_entities
 from app.models.graph import GraphDoc
 from datetime import datetime
 
@@ -45,7 +45,7 @@ def _graph_degradation_errors()->tuple:
 
 def content_hash(content:str)->str:
     """抽取内容hash(MD5):任务判重与抽取日志幂等的唯一标识，内容不变不重抽"""
-    return hashlib.md5(content or "").encode("utf-8").hexdigest()
+    return hashlib.md5((content or "").encode("utf-8")).hexdigest()
 
 
 async def _type_name_to_id(store,user_id:str)->dict[str,str]:
@@ -224,7 +224,7 @@ async def _run_extraction(
                   user_id=user_id,
                 entity=EntityIn(
                         name=ent.name,
-                        display_name=ent.display_name,
+                        display_name=getattr(ent, "display_name", None) or ent.name,
                         aliases=ent.aliases,
                         description=ent.description,
                     confidence=0.8,
@@ -338,8 +338,9 @@ async def _run_extraction(
 
             log.status = "success"
             log.content_hash = body_hash
-            log.update_time = update_count
-            log.finish_time = datetime.now()
+            log.new_count = new_count
+            log.update_count = update_count
+            log.finished_at = datetime.now()
             await db.commit()
 
             await event_bus.publish(
@@ -371,7 +372,7 @@ async def _run_extraction(
                 ).scalar_one_or_none()
                 if log:
                     log.status = "failed"
-                    log.error_msg = str(e)[:500]
+                    log.error_message = str(e)[:500]
                     log.finished_at = datetime.now()
                     await db.commit()
             await event_bus.publish(
@@ -426,7 +427,7 @@ async def _enqueue_build_task(
             row.payload = payload_json
             row.status = "pending"
             row.force = force
-            row.error_msg = None
+            row.error_message = None
             row.force = force
             if content_changed:
                 row.attempt =0
@@ -521,7 +522,7 @@ async def manual_re_extract(
 
         else:
             row.status = "pending"
-            row.error_msg = None
+            row.error_message = None
         await db.commit()
     return await _enqueue_build_task(user_id,"note",note_id,"",h,{},force=True)
 
@@ -547,7 +548,7 @@ async def process_task(task_id:str,run_token:str|None = None)->bool:
             # 认领即易主 （重启恢复/重试竞态）：令牌已换，本次放弃
             logger.info(f"task {task_id} run_token 已换，本次放弃")
             return True
-        user_id,source_type,source_id = task.source_id,task.source_type,task.source_id
+        user_id,source_type,source_id = task.user_id,task.source_type,task.source_id
         title,body_hash,force = task.title or "",task.content_hash,bool(task.force)
 
         payload_raw = task.payload
@@ -576,7 +577,7 @@ async def process_task(task_id:str,run_token:str|None = None)->bool:
             )
             if not proceed:
                 task.status = "completed"
-                task.error_msg = None
+                task.error_message = None
                 await db.commit()
                 return True
         else:
@@ -590,7 +591,7 @@ async def process_task(task_id:str,run_token:str|None = None)->bool:
             )).scalar_one_or_none()
             if row is None:
                 row.status = "pending"
-                row.error_msg = None
+                row.error_message = None
                 await db.commit()
         try:
             payload = json.loads(payload_raw) if payload_raw else {}
@@ -632,7 +633,7 @@ async def process_task(task_id:str,run_token:str|None = None)->bool:
                 return True
             if ok:
                 task.status = "completed"
-                task.error_msg = None
+                task.error_message = None
                 await db.commit()
                 return True
 
@@ -640,7 +641,7 @@ async def process_task(task_id:str,run_token:str|None = None)->bool:
                 # 重试:重回pending,若extract log 已被管线置failed,_ensure_extract_log 会返回 False
                 # 允许 failed 状态重新进入，无需额外处理
                 task.status = "pending"
-                task.error_msg = "抽取失败，待重试"
+                task.error_message = "抽取失败，待重试"
                 await db.commit()
                 return False
 
@@ -654,7 +655,7 @@ async def process_task(task_id:str,run_token:str|None = None)->bool:
                 ))
             ).scalar_one_or_none()
 
-            task.error_msg = log.error_msg or "抽取失败"
+            task.error_message = log.error_message or "抽取失败"
             await db.commit()
             return True
 
@@ -692,7 +693,12 @@ async def cleanup_doc_graph(user_id:str,doc_id:str)->None:
             except _graph_degradation_errors() as e:
                 logger.warning(f"Neo4j不可用，跳过图谱清理：{e}")
 
-            await db.execute(delete(GraphDoc).where(GraphDoc.id == doc_id))
+            await db.execute(
+                delete(GraphDoc).where(
+                    GraphDoc.id == doc_id,
+                    GraphDoc.user_id == user_id,
+                )
+            )
 
             await db.execute(delete(GraphExtractLog).where(GraphExtractLog.note_id == doc_id,GraphExtractLog.user_id == user_id,GraphExtractLog.source_type == "doc"))
             await db.commit()

@@ -1,9 +1,9 @@
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from backend.app.schema.user_schemas import RegisterRequest,UserResponse,LoginRequest,UserUpdateRequest,ResetPasswordRequest,TokenRefreshRequest
-from backend.app.models.user_model import User
+from app.schema.user_schemas import RegisterRequest,UserResponse,LoginRequest,UserUpdateRequest,ResetPasswordRequest,TokenRefreshRequest
+from app.models.user_model import User
 from sqlalchemy import select
-from backend.app.utils.auth_utils import verify_password, hash_password, generate_token, blacklist_token, \
+from app.utils.auth_utils import verify_password, hash_password, generate_token, blacklist_token, \
    get_user_info_from_redis, decode_django_jwt
 import time
 
@@ -106,4 +106,3 @@ async def refresh_token_(db: AsyncSession, token:str,user_id:str):
    await blacklist_token(token)
    token_and_exp = generate_token(user.uuid,user.username,user.email)
    return token_and_exp
-

@@ -22,9 +22,9 @@ async def get_health_application_status():
 async def get_health_ready():
     """健康检查-就绪"""
     #检查mysql连接
-    mysql_connection = check_mysql_connection()
+    mysql_connection = await check_mysql_connection()
     #检查redis连接
-    redis_connection = check_redis_connection()
+    redis_connection = await check_redis_connection()
     if mysql_connection and redis_connection:
         return success_response(
             message="健康检查成功",

@@ -52,17 +52,41 @@ const toast = ref<{ message: string; type: 'success' | 'error' }>({ message: '',
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 
 let uploadController: AbortController | null = null
+const uploadFinished = ref(false)
 
 const count = computed(() => docs.value.length)
-const allUploadDone = computed(
-  () => uploadFiles.value.length > 0 && uploadFiles.value.every((u) => u.status === 'success'),
-)
 /** 是否有排队中或上传中的文件，用于显示“取消上传” */
 const hasActiveUpload = computed(() =>
   uploadFiles.value.some((u) => u.status === 'pending' || u.status === 'uploading'),
 )
 /** 失败文件数量，用于显示“重试失败文件” */
 const failedCount = computed(() => uploadFiles.value.filter((u) => u.status === 'fail').length)
+/** 已结束处理（成功或失败）的文件数量 */
+const processedCount = computed(
+  () => uploadFiles.value.filter((u) => u.status === 'success' || u.status === 'fail').length,
+)
+/** 批次总进度：完成后固定显示 100% */
+const uploadOverallProgress = computed(() => {
+  if (!uploadFiles.value.length) return 0
+  if (uploadFinished.value) return 100
+  const total = uploadFiles.value.reduce(
+    (sum, item) => sum + (item.status === 'success' ? 100 : item.progress),
+    0,
+  )
+  return Math.min(99, Math.round(total / uploadFiles.value.length))
+})
+/** 批次状态摘要 */
+const uploadSummary = computed(() => {
+  if (uploadFinished.value) {
+    return failedCount.value
+      ? t('knowledge.uploadFinishedFailed', { n: failedCount.value })
+      : t('knowledge.uploadSuccess')
+  }
+  return t('knowledge.uploadProcessed', {
+    done: processedCount.value,
+    total: uploadFiles.value.length,
+  })
+})
 /** 按文件名筛选后的文档 */
 const filteredDocs = computed(() => {
   const keyword = search.value.trim().toLowerCase()
@@ -139,8 +163,14 @@ function onDrop(event: DragEvent) {
 /** 按文件名更新对应上传项的进度 / 状态 */
 function handleProgress(msg: KnowledgeSSEMessage) {
   if (msg.event_type === 'finish') {
-    loadDocs()
-    if (allUploadDone.value) uploadFiles.value = []
+    uploadFinished.value = true
+    uploadFiles.value.forEach((item) => {
+      if (item.status === 'pending' || item.status === 'uploading') {
+        item.status = 'fail'
+        item.error = item.error || t('knowledge.uploadFailed')
+      }
+    })
+    void loadDocs()
     return
   }
   if (msg.event_type === 'start') {
@@ -163,6 +193,7 @@ function handleProgress(msg: KnowledgeSSEMessage) {
 
   if (msg.event_type === 'error') {
     item.status = 'fail'
+    item.progress = msg.progress ?? item.progress
     item.error = msg.error_message ?? t('knowledge.uploadFailed')
   } else if (msg.event_type === 'completed') {
     item.status = 'success'
@@ -184,6 +215,7 @@ function markFailed(message: string) {
       item.error = message
     }
   })
+  uploadFinished.value = true
 }
 
 /** 取消当前批次的 SSE 请求，未完成项标记为失败以便重试 */
@@ -191,6 +223,13 @@ function cancelUpload() {
   uploadController?.abort()
   uploadController = null
   markFailed(t('knowledge.cancelled'))
+  uploadFinished.value = true
+}
+
+/** 清除当前批次的进度列表 */
+function clearUploadProgress() {
+  uploadFiles.value = []
+  uploadFinished.value = false
 }
 
 /** 重新上传所有失败的文件 */
@@ -219,6 +258,7 @@ async function startUpload(files: File[]) {
 
   uploadController?.abort()
   uploadController = new AbortController()
+  uploadFinished.value = false
 
   uploadFiles.value = validFiles.map((file) => ({
     key: `${file.name}-${file.size}-${Math.random().toString(16).slice(2)}`,
@@ -366,7 +406,21 @@ function docMeta(doc: KnowledgeDocument) {
 
     <!-- 上传进度列表 -->
     <div v-if="uploadFiles.length" class="upload-list">
-      <div v-if="hasActiveUpload || failedCount" class="upload-toolbar">
+      <div class="upload-overview">
+        <div class="upload-overview-head">
+          <span class="upload-overview-title">{{ t('knowledge.uploadProgress') }}</span>
+          <span
+            class="upload-overview-stat"
+            :class="{ failed: uploadFinished && failedCount }"
+          >
+            {{ uploadOverallProgress }}% · {{ uploadSummary }}
+          </span>
+        </div>
+        <div class="overall-progress" :class="{ failed: uploadFinished && failedCount }">
+          <span class="overall-progress-bar" :style="{ width: `${uploadOverallProgress}%` }"></span>
+        </div>
+      </div>
+      <div class="upload-toolbar">
         <button
           v-if="hasActiveUpload"
           type="button"
@@ -375,9 +429,19 @@ function docMeta(doc: KnowledgeDocument) {
         >
           {{ t('knowledge.cancelUpload') }}
         </button>
-        <button v-else type="button" class="upload-action" @click="retryFailed">
-          {{ t('knowledge.retryFailed') }}（{{ failedCount }}）
-        </button>
+        <template v-else>
+          <button v-if="failedCount" type="button" class="upload-action" @click="retryFailed">
+            {{ t('knowledge.retryFailed') }}（{{ failedCount }}）
+          </button>
+          <button
+            v-if="uploadFinished"
+            type="button"
+            class="upload-action"
+            @click="clearUploadProgress"
+          >
+            {{ t('knowledge.close') }}
+          </button>
+        </template>
       </div>
       <div v-for="item in uploadFiles" :key="item.key" class="upload-item">
         <span class="upload-state" :class="item.status">
@@ -425,11 +489,13 @@ function docMeta(doc: KnowledgeDocument) {
           item.error
         }}</span>
         <span v-else class="upload-size">{{ formatSize(item.file.size) }}</span>
-        <span v-if="item.status === 'uploading'" class="progress">
-          <span class="progress-bar" :style="{ width: `${item.progress}%` }"></span>
+        <span class="progress-wrap">
+          <span class="progress" :class="{ failed: item.status === 'fail' }">
+            <span class="progress-bar" :style="{ width: `${item.progress}%` }"></span>
+          </span>
+          <span class="progress-value">{{ item.progress }}%</span>
         </span>
       </div>
-      <p v-if="allUploadDone" class="upload-done">{{ t('knowledge.uploadSuccess') }}</p>
     </div>
 
     <!-- 知识库文档列表 -->
@@ -707,9 +773,61 @@ function docMeta(doc: KnowledgeDocument) {
     gap: 8px;
     margin-top: 16px;
 
+    .upload-overview {
+      padding: 12px 16px;
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      background-color: var(--bg-card);
+    }
+
+    .upload-overview-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+
+    .upload-overview-title {
+      font-family: 'Noto Sans SC';
+      font-size: 13px;
+      color: var(--text-primary);
+    }
+
+    .upload-overview-stat {
+      font-family: 'Noto Sans SC';
+      font-size: 12px;
+      color: var(--text-secondary);
+
+      &.failed {
+        color: var(--danger);
+      }
+    }
+
+    .overall-progress {
+      height: 8px;
+      overflow: hidden;
+      border-radius: 999px;
+      background-color: var(--bg-hover-strong);
+
+      .overall-progress-bar {
+        display: block;
+        width: 0;
+        height: 100%;
+        border-radius: inherit;
+        background-color: var(--accent);
+        transition: width 0.25s ease;
+      }
+
+      &.failed .overall-progress-bar {
+        background-color: var(--danger);
+      }
+    }
+
     .upload-toolbar {
       display: flex;
       justify-content: flex-end;
+      gap: 8px;
     }
 
     .upload-action {
@@ -790,9 +908,16 @@ function docMeta(doc: KnowledgeDocument) {
       text-overflow: ellipsis;
     }
 
-    .progress {
+    .progress-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
       flex-shrink: 0;
-      width: 96px;
+      width: 136px;
+    }
+
+    .progress {
+      flex: 1;
       height: 6px;
       border-radius: 999px;
       background-color: var(--bg-hover-strong);
@@ -805,14 +930,19 @@ function docMeta(doc: KnowledgeDocument) {
         background-color: var(--accent);
         transition: width 0.2s;
       }
+
+      &.failed .progress-bar {
+        background-color: var(--danger);
+      }
     }
 
-    .upload-done {
-      margin: 0;
-      text-align: center;
+    .progress-value {
+      width: 32px;
+      flex-shrink: 0;
+      text-align: right;
       font-family: 'Noto Sans SC';
-      font-size: 12px;
-      color: var(--accent);
+      font-size: 11px;
+      color: var(--text-muted);
     }
   }
 

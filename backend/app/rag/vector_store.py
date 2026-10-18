@@ -53,7 +53,7 @@ class VectorStoreService:
         """执行neo4j 查询并取回 records(本服务读文档数据的统一入口)"""
         driver = cls._neo4j_driver()
         result = await driver.execute_query(query, params or {})
-        return list(result.records())
+        return list(result.records)
     @staticmethod
     def _chunk_image_urls(md5:str,image_paths)->list[str]:
         """chunk 图片相对路径 -> 前端可访问的 /knowledge/image URL 列表。"""
@@ -89,9 +89,9 @@ class VectorStoreService:
         try:
             records = await self._query_noe4j(
                 "MATCH (d:Doc) where $uid is NULL or d.user_id = $uid "
-                "OPTIONAL MATCH (c:Chunk {kind:'doc'})"
+                "OPTIONAL MATCH (c:Chunk {kind:'doc'}) "
                 "WHERE c.source_id = d.id and c.user_id = d.user_id "
-                "WITH d,count(c) as chunk_count,head(collect(c.text)) as first_text"
+                "WITH d,count(c) as chunk_count,head(collect(c.text)) as first_text "
                 "RETURN d.id as id,d.filename as filename,d.user_id as user_id,chunk_count,first_text",
                 {"uid":user_id}
             )
@@ -102,6 +102,8 @@ class VectorStoreService:
         preview_length = 100
 
         def _entry(doc_id:str,filename:str,user,chunk_count:int,preview:str,created_at)->dict:
+            if hasattr(created_at, "isoformat"):
+                created_at = created_at.isoformat()
             return {
                 "id":doc_id,
                 "filename":filename,
@@ -135,7 +137,7 @@ class VectorStoreService:
         try:
             records = await self._query_noe4j(
                 "MATCH (d:Doc) where d.user_id = $uid and d.filename = $filename "
-                "OPTIONAL MATCH (c:Chunk {kind:'doc'})"
+                "OPTIONAL MATCH (c:Chunk {kind:'doc'}) "
                 "WHERE c.source_id =d.id and c.user_id =d.user_id "
                 "RETURN d,c ORDER BY c.chunk_index",
                 {"uid":user_id,"filename":filename}
@@ -181,7 +183,7 @@ class VectorStoreService:
         try:
             records = await self._query_noe4j(
                 "MATCH (d:Doc) where d.user_id = $uid "
-                "OPTIONAL MATCH (c:Chunk {kind:'doc'})"
+                "OPTIONAL MATCH (c:Chunk {kind:'doc'}) "
                 "WHERE c.source_id =d.id and c.user_id =d.user_id "
                 "RETURN d,c ORDER BY d.chunk_index",
                 {"uid":user_id,"filename":filename}
@@ -217,9 +219,9 @@ class VectorStoreService:
     async def delete_user_md5(self,user_id:str,delete_document:bool=True):
         """删除指定用户的MD5记录（delete_document:是否联动清理Neo4j文档图谱）"""
         try:
+            await self.md5_store.delete_user_md5(user_id)
             if delete_document:
                 logger.info(f"知识库删除用户{user_id}的知识库文档，联动清理Neo4j文档图谱")
-                await self.md5_store.delete_user_md5(user_id)
                 #同步清理该用户在磁盘上存储的所有PDF提取图片
                 delete_user_all_images(user_id)
                 #图谱联动：清空该用户的文档节点/Chunk/关联/抽取日志
@@ -228,8 +230,10 @@ class VectorStoreService:
                     await clean_all_docs_graph(user_id)
                 except Exception as e:
                     logger.error(f"知识库删除用户{user_id}的知识库文档失败，原因：{e}")
+            return True
         except Exception as e:
             logger.error(f"知识库删除用户{user_id}的知识库文档失败，原因：{e}")
+            raise
     async def delete_by_filename(self,user_id:str,filename:str,delete_document:bool=True):
         """通过文件名删除MD5记录及其对应的知识库内容（Neo4j 图谱联动）"""
         try:
@@ -273,7 +277,7 @@ class VectorStoreService:
                         await cleanup_doc_graph(user_id, md5_to_delete)
                     except Exception as e:
                         logger.error(f"知识库删除MD5记录{md5_to_delete}的知识库文档失败，原因：{e}")
-                    return False
+                return False
             logger.info(f"知识库删除MD5记录{md5_to_delete}的知识库文档成功")
             if delete_documents:
                 #删除文档对应的PDF提取图片目录
@@ -290,7 +294,7 @@ class VectorStoreService:
             return False
 
     async def check_md5_hex(self, md5_for_check: str, user_id: str = None) -> bool:
-        return await self.md5_store.check_md5_hex(md5_for_check, user_id)
+        return await self.md5_store.check_md5(md5_for_check, user_id)
 
     async def save_md5_hex(self, md5_hex: str, filename: str = None, original_filename: str = None,
                            user_id: str = None):
@@ -327,10 +331,6 @@ class VectorStoreService:
     def split_documents_sync(self, documents: list[Document]) -> list[Document]:
         return self.document_processor.split_documents_sync(documents)
 
-    async def get_document(self, files: list = None, user_id: str = None, progress_callback=None):
-        """上传管线：加载 → 切片 → 保存 md5 → 入队图谱构建任务（chunk/向量由 worker 写 Neo4j）。"""
-        await self.document_processor.get_document(files, user_id, progress_callback)
-
 if __name__ == '__main__':
     async def main():
         store = VectorStoreService()
@@ -338,5 +338,3 @@ if __name__ == '__main__':
         logger.debug(f"知识库文档数量: {len(docs)}")
 
     asyncio.run(main())
-
-

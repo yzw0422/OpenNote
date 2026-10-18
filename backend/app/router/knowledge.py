@@ -5,15 +5,15 @@ from fastapi.routing import APIRouter
 
 from app.core.rate_limit import rate_limit
 from app.core.success_response import success_response
-from schema.models import MD5ListResponse, MD5Record, KnowledgeListResponse, KnowledgeDocumentDetail, \
+from app.schema.models import MD5ListResponse, MD5Record, KnowledgeListResponse, KnowledgeDocumentDetail, \
     DocumentChunkResponse
-from services.knowledge_service import KnowledgeService, get_knowledge_service
-from utils.auth_utils import get_current_user_id
+from app.services.knowledge_service import KnowledgeService, get_knowledge_service
+from app.utils.auth_utils import get_current_user_id
 
 knowledge_router = APIRouter(prefix="/knowledge",tags=["knowledge"])
 
 
-@knowledge_router.post("add/single")
+@knowledge_router.post("/add/single")
 async def add_vector_single(
         file: UploadFile = File(...),
         user_id:str = Depends(get_current_user_id),
@@ -183,7 +183,7 @@ async def serve_knowledge_image(
     """返回PDF中提取的原始图片(需要JWT鉴权)
     图片存储在 data/extract_images/{user_id}/{md5}/{filename}
     """
-    from utils.image_extractor import get_image_storage_dir
+    from app.utils.image_extractor import get_image_storage_dir
     image_dir = get_image_storage_dir(user_id,md5)
 
     image_path = os.path.join(image_dir,filename)

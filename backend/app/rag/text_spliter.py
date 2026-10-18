@@ -89,7 +89,7 @@ class AsyncTextSplitter:
         Returns:
             List[Any]: 分割后的文档对象列表
         """
-        return self.splitter.split_documents(documents)
+        return self.text_splitter.split_documents(documents)
 
     def split_text_sync(self, text: str) -> list[str]:
         """
@@ -101,9 +101,9 @@ class AsyncTextSplitter:
         Returns:
             List[str]: 分割后的文本片段列表
         """
-        chunks = self.splitter.split_text(text)
+        chunks = self.text_splitter.split_text(text)
 
-        if self.embedding_model:
+        if self.embeddings_model:
             chunks = self._optimize_chunks_sync(chunks)
 
         return chunks
@@ -188,11 +188,11 @@ class AsyncTextSplitter:
         Returns:
             float: 两个文本片段的相似度，范围0-1
         """
-        if not self.embedding_model:
+        if not self.embeddings_model:
             return 0.0
 
-        embedding1 = self.embedding_model.embed_query(text1)
-        embedding2 = self.embedding_model.embed_query(text2)
+        embedding1 = self.embeddings_model.embed_query(text1)
+        embedding2 = self.embeddings_model.embed_query(text2)
 
         return self._cosine_similarity(embedding1, embedding2)
     

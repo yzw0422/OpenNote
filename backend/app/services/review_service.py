@@ -39,7 +39,7 @@ class ReviewService:
         # 查询待回顾的记录，关联笔记表获取标题和内容
         stmt = (
             select(ReviewRecord,Note.title,Note.content,Note.tags,Note.category)
-            .join(Note,ReviewRecord.note_id==Note.id,onclause=True)
+            .join(Note,ReviewRecord.note_id==Note.id,isouter=True) #左外连接
             .where(ReviewRecord.user_id==user_id,ReviewRecord.next_review_at<=now)
             .order_by(ReviewRecord.next_review_at.asc())
         )
@@ -108,7 +108,7 @@ class ReviewService:
             chat_model = init_manager.chat_model
             prompt_template = load_prompt("review_question_prompt")
             prompt = prompt_template.format(content=content[:500])
-            response = await chat_model.ainvoke(HumanMessage(content=prompt))
+            response = await chat_model.ainvoke([HumanMessage(content=prompt)])
             raw = response.content.strip()
             logger.debug(f"LLM 原始响应: {raw[:500]}")
             from app.utils.extract_json import extract_json

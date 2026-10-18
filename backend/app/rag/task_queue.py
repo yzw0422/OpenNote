@@ -18,7 +18,7 @@ class TaskQueue:
         Args:
             maxsize ： 队列的最大长度，超过时put会阻塞
         """
-        self._task_queue = queue.Queue()
+        self._task_queue = queue.Queue(maxsize=maxsize)
         self._completed_count = 0
         self._total_count = 0
         self._lock = threading.Lock()
@@ -142,4 +142,3 @@ class TaskQueue:
             True 如果队列已满，否则 False
         """
         return self._task_queue.full()
-    

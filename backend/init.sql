@@ -60,7 +60,7 @@ CREATE TABLE `graph_docs` (
     `user_id` VARCHAR(36) NOT NULL,
     `filename` VARCHAR(255) NOT NULL,
     `created_at` DATETIME NOT NULL DEFAULT now(),
-    PRIMARY KEY (`id`)
+    PRIMARY KEY (`id`, `user_id`)
 );
 
 CREATE TABLE `graph_entities` (

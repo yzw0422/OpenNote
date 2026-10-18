@@ -63,8 +63,8 @@ def extract_images_from_pdf(pdf_path:str,user_id:str,md5:str):
         page_images = []
 
         for img_idx, img in enumerate(img_list):
-            # img[0] 是这个图片对象的 xref（交叉引用编号），用于 extract_image 定位
-            xref = img[0]["xref"]
+            # PyMuPDF 的 get_images(full=True) 返回元组，img[0] 即 xref 整数
+            xref = img[0]
             try:
                 base_image = doc.extract_image(xref)
                 image_bytes = base_image["image"]

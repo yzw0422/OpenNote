@@ -6,11 +6,19 @@ app/core/failed_response.py 从本模块 re-export settings，兼容既有导入
 环境变量加载时机：本模块被首次导入时实例化 Settings（读取 .env 与进程环境变量），
 测试若需运行时覆盖，直接 monkeypatch settings 属性或实例化 Settings(_env_file=None, **overrides)。
 """
-from pydantic_settings import BaseSettings
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
+ENV_FILE = BACKEND_ROOT / ".env"
 
 
 class Settings(BaseSettings):
     """项目配置类，自动从环境变量读取"""
+    model_config = SettingsConfigDict(env_file=ENV_FILE, extra="allow")
+
     # 环境标识：dev(开发) / test(测试) / prod(生产)
     ENV: str = "dev"
     # DEBUG模式：开发环境默认True，生产环境强制False
@@ -46,8 +54,8 @@ class Settings(BaseSettings):
 
     # 联网搜索
     WEB_SEARCH_ENABLED: bool = True
-    WEB_SEARCH_PROVIDER: str = ""
-    WEB_SEARCH_API_KEY: str = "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"
+    WEB_SEARCH_PROVIDER: str = "tavily"
+    WEB_SEARCH_API_KEY: str = ""
 
     # MySQL
     MYSQL_USER: str = "root"
@@ -59,25 +67,18 @@ class Settings(BaseSettings):
     # Redis
     REDIS_HOST: str = "localhost"
     REDIS_PORT: int = 6379
-    REDIS_DB: int = 3
+    REDIS_DB: int = 0
 
     # Neo4j 知识图谱数据库（neo4j_uri 为空时图谱功能降级：API 返回 503）
-    NEO4J_URI: str = ""
+    NEO4J_URI: str = "bolt://localhost:7687"
     NEO4J_USER: str = "neo4j"
-    NEO4J_PASSWORD: str = ""
+    NEO4J_PASSWORD: str = "12345678"
 
     # 云端重排序（rerank API）
     RERANKER_API_BASE_URL: str = ""
     RERANKER_API_KEY: str = ""
     RERANKER_MODEL: str = ""
-    # 调用多模态模型的批次
-    BATCH_SIZE: int = 5
     # 限流全局开关
-    RATE_LIMIT_ENABLED: bool = True
-
-    class Config:
-        env_file = ".env"
-        extra = "allow"
-
+    RATE_LIMIT_ENABLED: bool = False
 
 settings = Settings()

@@ -2,8 +2,8 @@ from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
-from backend.app.core.logger_handler import logger
-from backend.app.core.settings import settings
+from app.core.logger_handler import logger
+from app.core.settings import settings
 
 ASYNC_DATABASE_URL = (
     f"mysql+aiomysql://{settings.MYSQL_USER}:{settings.MYSQL_PASSWORD}"

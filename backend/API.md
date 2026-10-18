@@ -71,11 +71,11 @@ RAG `thinking.details` 按阶段变化：`agentic_plan` 含 `query/source/steps/
 
 ## 知识库
 
-上传接口使用 `multipart/form-data`；单文件字段名为 `file`，多文件字段名为 `files`。上传支持格式以接口代码/服务校验为准：单文件及普通多文件接口说明支持 TXT、PDF；流式多文件接口说明支持 TXT、PDF、MD、PPTX、DOCX。
+上传接口使用 `multipart/form-data`；单文件字段名为 `file`，多文件字段名为 `files`。三个上传接口共用同一处理管线，支持 TXT、PDF、MD、PPTX、DOCX；单文件上限 20MB，单批次上限 200MB，并同时校验扩展名与实际文件结构。
 
 | 方法与路径 | 请求参数 | 返回数据 |
 |---|---|---|
-| `POST /knowledgeadd/single` | 表单文件：`file`；Bearer token | JSON 信封，消息说明上传文件并写入向量库成功。**当前实际注册路径缺少斜杠**；源码路径写作 `add/single`。|
+| `POST /knowledge/add/single` | 表单文件：`file`；Bearer token | JSON 信封，消息说明上传文件并写入向量库成功。|
 | `POST /knowledge/add/multiple` | 表单文件数组：`files`；Bearer token | JSON 信封，消息包含处理文件名。|
 | `POST /knowledge/add/multiple/stream` | 表单文件数组：`files`；Bearer token | SSE `event: progress`，`data` JSON 字段为 `event_type/message/total_files/file_index/filename/step/progress/failed_count/slice_success_count/success_count/error_message/chunk_count` 的子集（空值字段省略）。`event_type`：`start`、`error`、`slicing_completed`、`writing`、`completed`、`finish`。`start` 含总文件数；`error` 可含 `step`、错误描述及文件信息；切片完成含 `chunk_count`；`finish` 含成功/失败数且 `progress=100`。|
 | `DELETE /knowledge/clean` | 无；Bearer token | JSON 信封：`{"code":200,"message":"已成功删除用户上传的所有向量","data":null}`。|
