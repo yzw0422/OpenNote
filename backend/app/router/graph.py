@@ -6,21 +6,21 @@ import functools
 import json
 
 from aiohttp import payload
-from core.success_response import success_response
-from db.db_config import get_db
+from app.core.success_response import success_response
+from app.db.db_config import get_db
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRouter
-from graph.schemas.graph import EntityIn, MergeRequest, TypeIn, RelationIn
-from graph.services.graph_service import manual_re_extract
+from app.graph.schemas.graph import EntityIn, MergeRequest, TypeIn, RelationIn
+from app.graph.services.graph_service import manual_re_extract
 from app.models.note import Note
 from sqlalchemy import select
 from app.core.logger_handler import logger
 from app.graph.services.event_bus import event_bus
 from app.graph.storage.neo4j_client import GraphUnavailableError
-from graph.storage import get_graph_store
+from app.graph.storage import get_graph_store
 from sqlalchemy.ext.asyncio import AsyncSession
-from utils.auth_utils import get_current_user_id
+from app.utils.auth_utils import get_current_user_id
 
 graph_router = APIRouter(prefix="/api/graph",tags=["graph"])
 

@@ -125,12 +125,10 @@ def test_login_success(client, monkeypatch):
 
 
 def test_detail_requires_authentication(client, monkeypatch):
-    # detail 路由当前直接调用（非 await）该函数，因此这里使用同步 stub。
-    monkeypatch.setattr(
-        user_router,
-        "get_user_info_from_redis",
-        lambda user_id: {"user_id": user_id, "username": "alice"},
-    )
+    async def fake_get_user_info(user_id):
+        return {"user_id": user_id, "username": "alice"}
+
+    monkeypatch.setattr(user_router, "get_user_info_from_redis", fake_get_user_info)
     app.dependency_overrides[user_router.get_current_user_id] = lambda: "user-1"
 
     response = client.get("/user/detail", headers={"Authorization": "Bearer token"})

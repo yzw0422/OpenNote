@@ -1,6 +1,6 @@
 import os
 
-from backend.app.core.logger_handler import logger
+from app.core.logger_handler import logger
 
 
 def get_project_root() -> str:

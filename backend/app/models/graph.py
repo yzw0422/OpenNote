@@ -111,7 +111,7 @@ class GraphDoc(Base):
     __tablename__ = 'graph_docs'
 
     id : Mapped[str] = mapped_column(String(36), primary_key=True, column_name="文档 MD5")
-    user_id : Mapped[str] = mapped_column(String(36),nullable=False,index=True)
+    user_id : Mapped[str] = mapped_column(String(36),primary_key=True,index=True)
     filename : Mapped[str] = mapped_column(String(255),nullable=False)
     created_at : Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

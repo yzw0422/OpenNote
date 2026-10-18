@@ -16,7 +16,7 @@ from app.graph.schemas.graph import ChunkHit
 from app.graph.storage import get_graph_store
 from app.rag.agentic_rag.query_entity_extractor import QueryEntityExtractor
 from app.rag.agentic_rag.schema import Evidence,RetrievalStep
-from graph.storage.neo4j_graph_store import Neo4jGraphStore
+from app.graph.storage.neo4j_graph_store import Neo4jGraphStore
 from sqlalchemy.util import await_only
 
 
@@ -70,7 +70,7 @@ class LocalRetriever:
                         continue
                     seen_entity_ids.add(entity.id)
                     matched_entity_ids.append(entity.id)
-                    links = await store.get_entity_notes(entity.id,entity.id) # 获取实体关联的笔记
+                    links = await store.get_entity_notes(user_id, entity.id) # 获取实体关联的笔记
                     noted:set[str] = set()
                     notes:list[str] = []
                     for link in links:

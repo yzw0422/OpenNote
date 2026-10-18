@@ -5,8 +5,8 @@ from typing import Any
 import redis.asyncio as redis
 from redis.asyncio import ConnectionPool
 
-from backend.app.core.logger_handler import logger
-from backend.app.core.settings import settings
+from app.core.logger_handler import logger
+from app.core.settings import settings
 
 REDIS_HOST = settings.REDIS_HOST
 REDIS_PORT = settings.REDIS_PORT
@@ -105,5 +105,3 @@ async def set_redis_cache(key:str, value:Any,expire:int = 3600)->bool:
     except Exception as e:
         logger.warning(f"设置redis缓存失败：{e}")
         return False
-
-    

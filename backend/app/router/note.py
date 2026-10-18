@@ -1,20 +1,20 @@
 """
 笔记管理API路由 -- CRUD操作，搜索，自动标签，内联补全，写作辅助功能
 """
-from core.background_init import init_manager
-from core.rate_limit import rate_limit
-from core.success_response import success_response
-from db.db_config import get_db
+from app.core.background_init import init_manager
+from app.core.rate_limit import rate_limit
+from app.core.success_response import success_response
+from app.db.db_config import get_db
 from fastapi import Depends,Query
 from fastapi.responses import StreamingResponse,Response
 from fastapi.routing import APIRouter
 from urllib.parse import quote
 from pydantic import BaseModel
-from schema.models import NoteCreate, NoteListResponse, BatchIdsRequest, BatchCategoryRequest, BatchPinRequest, \
+from app.schema.models import NoteCreate, NoteListResponse, BatchIdsRequest, BatchCategoryRequest, BatchPinRequest, \
     NoteUpdate
-from services import note_service
+from app.services import note_service
 from sqlalchemy.ext.asyncio import AsyncSession
-from utils.auth_utils import get_current_user_id
+from app.utils.auth_utils import get_current_user_id
 
 note_router = APIRouter(
     prefix="/note",

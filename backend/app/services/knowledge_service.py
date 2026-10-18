@@ -1,5 +1,8 @@
 import asyncio
+import io
+import json
 import tempfile
+import zipfile
 
 import magic
 import base64
@@ -16,16 +19,60 @@ from app.rag.task_queue import TaskQueue
 from app.rag.vector_store import VectorStoreService
 from app.utils.file_handler import get_file_md5_hex_sync
 from fastapi import UploadFile, HTTPException
-from sqlalchemy.orm.unitofwork import ProcessState
 
 ALLOWED_EXTENSIONS = {'.pdf', '.txt', '.md', '.pptx', '.docx'}
-ALLOWED_MIME_TYPES = {
-    'application/pdf', 'text/plain', 'text/markdown',
-    'application/vnd.ms-powerpoint',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+OOXML_REQUIRED_PARTS = {
+    '.docx': {'[Content_Types].xml', 'word/document.xml'},
+    '.pptx': {'[Content_Types].xml', 'ppt/presentation.xml'},
 }
 MAX_FILE_SIZE = 20 * 1024 * 1024
 MAX_FOLDER_SIZE = 200 * 1024 * 1024
+_MIME_DETECTOR = magic.Magic(mime=True)
+
+
+def _detect_mime(content: bytes) -> str:
+    return _MIME_DETECTOR.from_buffer(content)
+
+
+def _remove_temp_file(path: str) -> None:
+    """尽力清理临时文件；Windows 上解析库可能短暂持有句柄。"""
+    for delay in (0, 0.1, 0.3):
+        if delay:
+            time.sleep(delay)
+        try:
+            os.unlink(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            continue
+    logger.warning(f"临时文件暂时无法删除，后续由系统清理: {path}")
+
+
+def _is_valid_ooxml(content: bytes, extension: str) -> bool:
+    """校验 OOXML 容器结构，避免仅凭扩展名放行任意 ZIP/二进制文件。"""
+    required_parts = OOXML_REQUIRED_PARTS.get(extension)
+    if not required_parts:
+        return False
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            return required_parts.issubset(archive.namelist())
+    except (zipfile.BadZipFile, OSError):
+        return False
+
+
+def _is_supported_file(content: bytes, filename: str) -> tuple[bool, str, str]:
+    """同时校验扩展名与实际内容；返回（是否合法、MIME、扩展名）。"""
+    file_type = _detect_mime(content)
+    file_extension = os.path.splitext(filename)[1].lower()
+
+    if file_extension not in ALLOWED_EXTENSIONS:
+        return False, file_type, file_extension
+    if file_extension == '.pdf':
+        return file_type == 'application/pdf', file_type, file_extension
+    if file_extension in {'.txt', '.md'}:
+        return file_type.startswith('text/'), file_type, file_extension
+    return _is_valid_ooxml(content, file_extension), file_type, file_extension
 
 @dataclass
 class ProcessingState:
@@ -42,7 +89,7 @@ class ProcessingState:
             return 0
         slice_progress = (self.slice_count/self.total_valid)*60
         write_progress = (self.written_count/self.total_valid)*40
-        return int(max(99.0,slice_progress+write_progress))
+        return min(99, int(slice_progress+write_progress))
 
 def _sync_slice_file(
         file_content:bytes,
@@ -77,7 +124,7 @@ def _sync_slice_file(
             queue.put(SliceResult.success_result(file_index=file_index,filename=filename,documents=split_docs,md5=md5_hex))
         finally:
             if os.path.exists(f_path):
-                os.unlink(f_path)
+                _remove_temp_file(f_path)
     except Exception as e:
         logger.error(f"文件切片失败: {e}")
         queue.put(SliceResult.error_result(file_index=file_index,filename=filename,error=str(e)))
@@ -86,39 +133,31 @@ class KnowledgeService:
     """知识库管理服务"""
     async def handle_add_vector_single(self,file:UploadFile,user_id:str):
         """处理单个文件的向量添加"""
-        store = VectorStoreService()
-        if file.size > MAX_FILE_SIZE:
-            raise HTTPException(status_code=400,detail="文件大小不能超过20MB")
-
-        content = await file.read()
-        await file.seek(0) # 重置文件指针
-        mime = magic.Magic(mime=True) # 检查文件类型
-        file_type = mime.from_buffer(content) # 获取文件类型
-        file_extension = os.path.splitext(file.filename)[1].lower() # 获取文件扩展名
-        if file_type not in ALLOWED_MIME_TYPES and file_extension not in ALLOWED_EXTENSIONS:
-            raise HTTPException(status_code=400,detail=f"文件类型不支持,目前支持PDF、TXT、MD、PPTX、DOCX格式。检测到的文件类型为:{file_type}，文件扩展名为:{file_extension}")
-        documents = await store.get_document(file.filename,user_id=user_id)
-        return file.filename
+        filenames = await self.handle_add_vector_multiple([file], user_id)
+        if not filenames:
+            raise HTTPException(status_code=400, detail="文件处理失败")
+        return filenames[0]
 
     async def handle_add_vector_multiple(self,files:list[UploadFile],user_id:str)->list[str]:
-        """处理多个文件的向量添加"""
-        total_size = 0
-        for file in files:
-            total_size += file.size or 0
-        if total_size > MAX_FOLDER_SIZE:
-            raise HTTPException(status_code=400,detail="文件夹大小不能超过200MB")
-        start_time = time.time()
-        results = []
-        for file in files:
-            try:
-                await self.handle_add_vector_single(file,user_id=user_id)
-                results.append(file.filename)
-            except Exception as e:
-                logger.error(f"文件 {file.filename} 处理失败: {e}")
-                raise
-        end_time = time.time()
-        logger.info(f"处理 {len(files)} 个文件，耗时 {end_time-start_time:.2f} 秒")
-        return results
+        """处理多个文件的向量添加，复用流式上传管线并汇总结果。"""
+        completed: list[str] = []
+        errors: list[str] = []
+        async for event in self.handle_add_vector_multiple_stream(files, user_id):
+            payload = next(
+                (json.loads(line[6:]) for line in event.splitlines() if line.startswith('data: ')),
+                None,
+            )
+            if not payload:
+                continue
+            if payload.get('event_type') == 'completed':
+                completed.append(payload.get('filename') or '')
+            elif payload.get('event_type') == 'error':
+                filename = payload.get('filename') or '文件'
+                errors.append(f"{filename}: {payload.get('error_message') or payload.get('message')}")
+
+        if errors:
+            raise HTTPException(status_code=400, detail="；".join(errors))
+        return [filename for filename in completed if filename]
 
     def _yield_start_event(self,total_files:int)->str:
         """SSE 事件：开始处理，通知前端文件总数"""
@@ -131,10 +170,30 @@ class KnowledgeService:
 
     def _yield_size_error_event(self)->str:
         """SSE 事件：文件大小错误，通知前端"""
+        max_mb = MAX_FOLDER_SIZE // (1024 * 1024)
+        message = f"文件总大小不能超过{max_mb}MB"
         return SSEEvent(
             event_type="error",
-            message="文件大小不能超过20MB",
-            error_message="文件大小不能超过20MB"
+            message=message,
+            error_message=message
+        ).to_sse()
+
+    def _yield_single_file_size_error_event(
+            self, current_index: int, total_files: int, filename: str, failed_count: int
+    ) -> str:
+        """SSE 事件：单个文件超过大小限制，通知前端。"""
+        max_mb = MAX_FILE_SIZE // (1024 * 1024)
+        message = f"文件{filename}大小不能超过{max_mb}MB"
+        return SSEEvent(
+            event_type='error',
+            file_index=current_index,
+            total_files=total_files,
+            filename=filename,
+            step='validation',
+            message=message,
+            error_message=message,
+            progress=int(current_index / total_files * 100) if total_files else 0,
+            failed_count=failed_count,
         ).to_sse()
 
     def _yield_validation_error_event(self,current_index:int,total_files:int,filename:str,
@@ -145,7 +204,8 @@ class KnowledgeService:
             event_type='error',file_index=current_index,total_files=total_files,
             filename=filename,step='validation',message=f"文件{filename}类型不支持",
             error_message=f'文件类型：{file_type}，文件扩展名为：{file_extension}',
-            progress=int(current_index/total_files*100)
+            progress=int(current_index/total_files*100) if total_files else 0,
+            failed_count=failed_count,
         ).to_sse()
     def _yield_slicing_completed_event(self,result:SliceResult,state:ProcessingState)->str:
         """SSE 事件：单个文件多线程切片完成，准备写入向量库"""
@@ -166,12 +226,14 @@ class KnowledgeService:
             progress=state.current_progress(),failed_count=state.failed_count,
             success_count=state.success_count,slice_success_count=state.slice_success_count
         ).to_sse()
-    def _yield_completed_event(self,result:SliceResult,state:ProcessingState)->str:
+    def _yield_completed_event(
+            self, result: SliceResult, state: ProcessingState, message: str | None = None
+    ) -> str:
         """SSE 事件：单个文件全部处理完成（切片+写入）"""
         return SSEEvent(
             event_type='completed',file_index=result.file_index,
             total_files=state.total_files,filename=result.filename,
-            step = "completed",message=f"文件{result.filename}处理完成",
+            step = "completed",message=message or f"文件{result.filename}处理完成",
             progress=state.current_progress(),failed_count=state.failed_count,
             success_count=state.success_count,slice_success_count=state.slice_success_count
         ).to_sse()
@@ -212,37 +274,61 @@ class KnowledgeService:
     async def _validate_and_read_files(self,files:list[UploadFile])->tuple[list[dict],list[str],int]:
         """
         阶段1：读取文件内容并验证总大小
-        阶段2： 逐一验证文件 MIME 类型
+        阶段2：逐一验证文件大小、扩展名与真实内容类型
         返回 （有效文件列表，SSE错误事件列表，总文件数）
         """
         total_files = len(files)
-        total_size= 0
+        total_size = 0
         file_content = []
-        error_events:list[str]=[]
-        for file in files:
-            content = await file.read()
-            file_content.append({'file':file,'content':content})
-            total_size += len(content)
-            await file.seek(0) # 重置文件指针
-        if total_size>MAX_FOLDER_SIZE:
-            logger.error(f"文件总大小{total_size}超过最大允许{MAX_FOLDER_SIZE}")
-            return [],[self._yield_size_error_event()],total_files
-
-        mime = magic.Magic(mime=True) # 初始化文件类型检测器
-        valid_files = []
-        current_index = 0
+        error_events: list[str] = []
         failed_count = 0
+
+        for current_index, file in enumerate(files):
+            declared_size = getattr(file, 'size', None)
+            total_size += declared_size or 0
+            if declared_size is not None and declared_size > MAX_FILE_SIZE:
+                failed_count += 1
+                error_events.append(
+                    self._yield_single_file_size_error_event(
+                        current_index, total_files, file.filename, failed_count
+                    )
+                )
+                await file.seek(0)
+                continue
+
+            content = await file.read()
+            if declared_size is None:
+                total_size += len(content)
+            if len(content) > MAX_FILE_SIZE:
+                failed_count += 1
+                error_events.append(
+                    self._yield_single_file_size_error_event(
+                        current_index, total_files, file.filename, failed_count
+                    )
+                )
+            else:
+                file_content.append({
+                    'file': file,
+                    'content': content,
+                    'file_index': current_index,
+                })
+            await file.seek(0)
+
+        if total_size > MAX_FOLDER_SIZE:
+            logger.error(f"文件总大小{total_size}超过最大允许{MAX_FOLDER_SIZE}")
+            return [], [self._yield_size_error_event()], total_files
+
+        valid_files = []
 
         for file_info in file_content:
             file = file_info['file']
             content = file_info['content']
-            file_type = mime.from_buffer(content)
-            file_extension = os.path.splitext(file.filename)[1].lower()
-
-            if file_type not in ALLOWED_MIME_TYPES and file_extension not in ALLOWED_EXTENSIONS:
+            current_index = file_info['file_index']
+            supported, file_type, file_extension = _is_supported_file(content, file.filename)
+            if not supported:
                 failed_count += 1
                 error_events.append(self._yield_validation_error_event(current_index,total_files,file.filename,file_type,file_extension,failed_count))
-                logger.warning(f"文件{file.filename}类型{file_type}扩展名{file_extension}不在允许列表中，跳过")
+                logger.warning(f"文件{file.filename}类型{file_type}扩展名{file_extension}校验失败，跳过")
             else:
                 valid_files.append({
                     'content':content,
@@ -250,7 +336,6 @@ class KnowledgeService:
                     'file_index':current_index,
                 })
                 logger.debug(f"文件{file.filename}类型{file_type}扩展名{file_extension}验证通过")
-            current_index += 1
         return valid_files,error_events,total_files
 
     def _start_slicing(self,
@@ -260,14 +345,43 @@ class KnowledgeService:
         queue.set_total_count(len(valid_files))
 
         slice_tasks=[
-            (info['content'],info['filename'],info['file_index'])
+            (info['content'],info['filename'],info['file_index'],user_id,queue)
             for info in valid_files
         ]
 
         max_worker = min(len(slice_tasks),max(1,os.cpu_count() or 1))
         logger.info(f"启动{max_worker}个线程进行切片")
         executor = ThreadPoolExecutor(max_workers=max_worker)
-        futures=[executor.submit(_sync_slice_file,*args,queue) for args in slice_tasks] # 提交切片任务
+        futures = []
+
+        def queue_unexpected_failure(
+                completed, filename: str, file_index: int, target: TaskQueue
+        ) -> None:
+            error = completed.exception()
+            if error is not None:
+                target.put(
+                    SliceResult.error_result(
+                        file_index=file_index,
+                        filename=filename,
+                        error=str(error),
+                    )
+                )
+
+        for file_content, filename, file_index, current_user_id, task_queue in slice_tasks:
+            future = executor.submit(
+                _sync_slice_file,
+                file_content,
+                filename,
+                file_index,
+                current_user_id,
+                task_queue,
+            )
+            future.add_done_callback(
+                lambda completed, name=filename, index=file_index, target=task_queue: (
+                    queue_unexpected_failure(completed, name, index, target)
+                )
+            )
+            futures.append(future)
         return queue,executor,futures
 
     async def _process_slice_results(
@@ -282,52 +396,73 @@ class KnowledgeService:
             try:
                 # 阻塞式队列在协程里会饿死事件循环：改为线程内等待（每次至多0.1s）
                 result = await asyncio.to_thread(queue.get,True,0.1)
-
-                state.slice_count+=1
-
-                if result.success:
-                    state.slice_success_count+=1
-
-                    yield self._yield_slicing_completed_event(result,state)
-                    try:
-                        yield self._yield_writing_event(result,state)
-                        await store.save_md5_hex(result.md5,result.filename,result.filename,user_id)
-
-                        #知识库文档入图谱：入库成功后入队构建任务（携带预切切片，保留页码/图片元数据）
-                        # 懒加载避免循环依赖；失败不影响上传主流程
-                        try:
-                            from app.graph.services.graph_service import maybe_schedule_doc_extraction
-                            full_text = "\n".join(d.page_content for d in result.documents)
-                            graph_chunk =[
-                                {"chunk_index":i,'text':d.page_content,
-                                 "page":d.metadata.get("page"),
-                                 "image_paths":d.metadata.get("image_paths") or []
-                                 }  for i,d in enumerate(result.documents)
-                            ]
-                            asyncio.create_task(maybe_schedule_doc_extraction(user_id,result.md5,result.filename,full_text,graph_chunk))
-
-                        except Exception as e:
-                            logger.info(f"触发文档图谱抽取失败 filename={result.filename}:{e}")
-
-                        state.success_count+=1
-                        state.written_count+=1
-                        yield self._yield_completed_event(result,state)
-                        logger.info(f"文件{result.filename}写入完成")
-                    except Exception as e:
-                        state.written_count+=1
-                        state.failed_count+=1
-                        logger.error(f"写入文件{result.filename}时出错：{e}")
-                        yield self._yield_write_error_event(result,state,str(e))
-
-                else:
-                    state.failed_count+=1
-                    state.written_count+=1
-                    logger.error(f"切片文件{result.filename}失败：{result.error}")
-                    yield self._yield_slice_error_event(result,state)
-
-                queue.task_done()
-            except Exception as e:
+            except QueueEmpty:
                 continue
+
+            state.slice_count += 1
+            try:
+                if result.success:
+                    state.slice_success_count += 1
+                    yield self._yield_slicing_completed_event(result, state)
+
+                    if await store.check_md5_hex(result.md5, user_id):
+                        state.success_count += 1
+                        state.written_count += 1
+                        yield self._yield_completed_event(
+                            result,
+                            state,
+                            message=f"文件{result.filename}已存在，跳过重复入库",
+                        )
+                        logger.info(f"文件{result.filename}已存在，跳过重复入库")
+                        continue
+
+                    yield self._yield_writing_event(result, state)
+                    await store.save_md5_hex(
+                        result.md5, result.filename, result.filename, user_id
+                    )
+
+                    # 知识库文档入图谱：入库成功后入队构建任务（携带预切切片，保留页码/图片元数据）
+                    # 懒加载避免循环依赖；失败不影响上传主流程
+                    try:
+                        from app.graph.services.graph_service import maybe_schedule_doc_extraction
+                        full_text = "\n".join(d.page_content for d in result.documents)
+                        graph_chunk = [
+                            {
+                                "chunk_index": i,
+                                'text': d.page_content,
+                                "page": d.metadata.get("page"),
+                                "image_paths": d.metadata.get("image_paths") or [],
+                            }
+                            for i, d in enumerate(result.documents)
+                        ]
+                        asyncio.create_task(
+                            maybe_schedule_doc_extraction(
+                                user_id,
+                                result.md5,
+                                result.filename,
+                                full_text,
+                                graph_chunk,
+                            )
+                        )
+                    except Exception as e:
+                        logger.info(f"触发文档图谱抽取失败 filename={result.filename}:{e}")
+
+                    state.success_count += 1
+                    state.written_count += 1
+                    yield self._yield_completed_event(result, state)
+                    logger.info(f"文件{result.filename}写入完成")
+                else:
+                    state.failed_count += 1
+                    state.written_count += 1
+                    logger.error(f"切片文件{result.filename}失败：{result.error}")
+                    yield self._yield_slice_error_event(result, state)
+            except Exception as e:
+                state.written_count += 1
+                state.failed_count += 1
+                logger.error(f"处理文件{result.filename}时出错：{e}")
+                yield self._yield_write_error_event(result, state, str(e))
+            finally:
+                queue.task_done()
     async def handle_add_vector_multiple_stream(
             self,
             files:list[UploadFile],
@@ -336,6 +471,7 @@ class KnowledgeService:
         """处理多个文件上传并返回流式进度（多线程切片+单线程串行写入）"""
         total_files = len(files)
         logger.info(f"开始处理文件上传，文件数量：{total_files}，用户id:{user_id}")
+        start_time = time.time()
 
         yield self._yield_start_event(total_files)
         #文件检验
@@ -345,9 +481,11 @@ class KnowledgeService:
 
         if not valid_files:
             logger.info(f"无有效文件可处理")
+            yield self._yield_finish_event(
+                start_time, total_files, success_count=0, failed_count=total_files
+            )
             return
 
-        start_time = time.time()
         state = ProcessingState(
             total_files=total_files,
             total_valid=len(valid_files),
@@ -358,12 +496,15 @@ class KnowledgeService:
 
         #串行消费+写入
         store = VectorStoreService()
-        async for sse in self._process_slice_results(queue,len(valid_files),store,state,user_id):
-            yield sse
-        # shutdown(wait=true)会阻塞事件循环线程，切片任务在此处必已全部完成，移到线程等待
-        await asyncio.to_thread(executor.shutdown,True)
+        try:
+            async for sse in self._process_slice_results(queue,len(valid_files),store,state,user_id):
+                yield sse
+        finally:
+            # shutdown(wait=true)会阻塞事件循环线程，切片任务在此处必已全部完成，移到线程等待
+            await asyncio.to_thread(executor.shutdown,True)
 
-        yield self._yield_finish_event(start_time,total_files,state.success_count,state.failed_count)
+        failed_count = (total_files - len(valid_files)) + state.failed_count
+        yield self._yield_finish_event(start_time,total_files,state.success_count,failed_count)
 
     async def clean_user_upload(self,user_id:str)->None:
         """处理删除用户上传的所有向量逻辑"""

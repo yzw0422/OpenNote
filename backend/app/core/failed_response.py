@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette import status
 
-from settings import Settings,settings
+from app.core.settings import Settings,settings
 
 
 DEBUG_MODE = settings.DEBUG_MODE if settings.ENV!="prob" else False

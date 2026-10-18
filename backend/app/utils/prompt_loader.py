@@ -1,6 +1,6 @@
-from backend.app.core.logger_handler import logger
-from backend.app.utils.config import prompt_config
-from backend.app.utils.path_tool import get_abstract_path
+from app.core.logger_handler import logger
+from app.utils.config import prompt_config
+from app.utils.path_tool import get_abstract_path
 
 
 def load_prompt(prompt_type: str = 'main_prompt'):

@@ -41,7 +41,7 @@ from app.agent.checkpoint.mysql_saver import MySQLCheckpointSaver
 from app.core.logger_handler import logger
 from app.services import session_manager as sm
 from app.utils.prompt_loader import load_prompt
-from services.session_lock import get_session_lock
+from app.services.session_lock import get_session_lock
 from timm.utils import CheckpointSaver
 
 

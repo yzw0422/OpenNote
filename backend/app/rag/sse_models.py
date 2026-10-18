@@ -45,6 +45,7 @@ class SliceResult:
         self.success:bool = False
         self.error :str|None = None
         self.chunk_count:int = 0
+        self.chunk_size:int = 0
     @classmethod
     def success_result(cls,file_index:int,filename:str,documents:list,md5:str)->'SliceResult':
         """
@@ -65,6 +66,7 @@ class SliceResult:
         result.documents = documents
         result.md5 = md5
         result.success = True
+        result.chunk_count = len(documents)
         result.chunk_size = len(documents)
         return result
     @classmethod

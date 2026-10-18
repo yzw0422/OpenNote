@@ -12,16 +12,16 @@ import zipfile
 from datetime import timedelta
 from json import JSONDecodeError
 from app.graph.storage import get_graph_store
-from backend.app.schema.models import NoteResponse, NoteCreate, NoteUpdate
+from app.schema.models import NoteResponse, NoteCreate, NoteUpdate
 from app.models.note import Note
 from langchain_core.messages import HumanMessage
 from app.models.review_record import ReviewRecord
 from sqlalchemy.ext.asyncio import AsyncSession
 import asyncio
-from backend.app.db.db_config import AsyncSessionLocal
+from app.db.db_config import AsyncSessionLocal
 from app.core.logger_handler import logger
 from sqlalchemy import select, func, delete, update
-from utils.prompt_loader import load_prompt
+from app.utils.prompt_loader import load_prompt
 
 INTERVALS = [1,2,4,7,15,30]
 
@@ -325,13 +325,13 @@ class NoteService:
         不阻塞用户保存响应。标签延迟出现是设计意图。
 
         """
-        from backend.app.utils.prompt_loader import load_prompt
+        from app.utils.prompt_loader import load_prompt
         try:
             #加载对应的提示词模板并填充笔记内容
             prompt_template = load_prompt('auto_tag_prompt')
             prompt = prompt_template.replace("{content}",content)
 
-            from backend.app.core.background_init import init_manager
+            from app.core.background_init import init_manager
             model = init_manager.chat_model
             response = model.ainvoke([HumanMessage(content=prompt)])
             raw_output = getattr(response,"content","")
@@ -384,7 +384,7 @@ class NoteService:
                 return {"completion": "", "success": False}
             prompt_template = load_prompt('autocomplete_prompt')
             prompt = prompt_template.replace("{context}", context[-50:])
-            from backend.app.core.background_init import init_manager
+            from app.core.background_init import init_manager
             model = init_manager.chat_model
             response = model.ainvoke([HumanMessage(content=prompt)])
             raw_output = getattr(response,"content","")

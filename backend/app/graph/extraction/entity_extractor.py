@@ -6,7 +6,7 @@ import re
 from app.core.logger_handler import logger
 
 from app.graph.schemas.graph import ExtractResult,ExtractedEntity,ExtractedRelation
-from utils.prompt_loader import load_prompt
+from app.utils.prompt_loader import load_prompt
 
 
 def _extract_json(raw:str)->str:
@@ -41,7 +41,7 @@ async def extract_entities(title:str,content:str,chat_model)->ExtractResult:
         try:
             from langchain_core.messages import HumanMessage
             bound = chat_model.bind(response_format={"type":"json_object"})
-            resp = await bound.ainvoke(HumanMessage(content=prompt))
+            resp = await bound.ainvoke([HumanMessage(content=prompt)])
             raw = resp.content.strip()
             parsed = json.loads(_extract_json(raw))
             result = ExtractResult(
@@ -55,7 +55,7 @@ async def extract_entities(title:str,content:str,chat_model)->ExtractResult:
     if result is None:
         try:
             from langchain_core.messages import HumanMessage
-            resp = await chat_model.ainvoke(HumanMessage(content=prompt))
+            resp = await chat_model.ainvoke([HumanMessage(content=prompt)])
             parsed = json.loads(_extract_json(resp.content.strip()))
             result = ExtractResult(
                 entities=[ExtractedEntity(**e) for e in parsed.get('entities',[])],

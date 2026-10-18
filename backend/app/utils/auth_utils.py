@@ -1,23 +1,20 @@
 import json
-import os
 import time
 import uuid
 
-from backend.app.db.db_config import AsyncSessionLocal
-from dotenv import load_dotenv
-from dotenv import load_dotenv
+from app.db.db_config import AsyncSessionLocal
+from app.core.settings import settings
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
-from backend.app.db.redis_config import connect_redis,set_redis_cache
-from backend.app.core.logger_handler import logger
+from app.db.redis_config import connect_redis,set_redis_cache
+from app.core.logger_handler import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-load_dotenv()
 
-SECRET_KEY = os.getenv("SECRET_KEY")
-ALGORITHM = os.getenv("ALGORITHM")
+SECRET_KEY = settings.SECRET_KEY
+ALGORITHM = settings.ALGORITHM
 
 security = HTTPBearer()
 

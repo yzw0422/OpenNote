@@ -12,7 +12,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.core.settings import settings
-from rag.agentic_rag.schema import RetrievalPlan, RetrievalStep
+from app.rag.agentic_rag.schema import RetrievalPlan, RetrievalStep
 
 #触发联网搜索的关键词,在无LLM时，进行降级处理
 FRESHNESS_TERMS = (

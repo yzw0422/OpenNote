@@ -10,6 +10,15 @@ export interface KnowledgeUploadHandlers {
   onError: (error: string) => void
 }
 
+async function readErrorMessage(response: Response): Promise<string> {
+  try {
+    const payload = (await response.json()) as { message?: string; detail?: string }
+    return payload.message || payload.detail || `HTTP ${response.status}`
+  } catch {
+    return `HTTP ${response.status}`
+  }
+}
+
 /**
  * 上传多个文件到知识库并消费 SSE 进度流。
  * - Mock 模式：走本地假后端，模拟逐文件解析进度。
@@ -39,7 +48,7 @@ export async function uploadKnowledgeFiles(
   })
 
   if (!response.ok || !response.body) {
-    handlers.onError(`HTTP ${response.status}`)
+    handlers.onError(response.ok ? '服务器未返回上传响应' : await readErrorMessage(response))
     return
   }
 

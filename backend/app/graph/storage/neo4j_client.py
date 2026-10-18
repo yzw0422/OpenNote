@@ -102,7 +102,7 @@ _SCHEMA_DDL = (
 async def _existing_vector_dims(driver)->int|None:
     """查询当前图谱中已存在的向量索引维度（若不存在则返回 None）。"""
     result = await driver.execute_query(
-    "SHOW VECTOR INDEXES YIELD name, options WHERE name = 'chunk_embedding_index' RETURNING options"
+    "SHOW VECTOR INDEXES YIELD name, options WHERE name = 'chunk_embedding_index' RETURN options"
     )
 
     for record in result.records:

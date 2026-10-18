@@ -25,7 +25,7 @@ async def recover_stale_task():
     from app.graph.services import graph_service
     async with graph_service.AsyncSessionLocal() as db:
         result = await db.execute(
-            update(GraphBuildTask).where(GraphBuildTask.status == 'pending')
+            update(GraphBuildTask).where(GraphBuildTask.status == 'running')
             .values(status='pending',run_token=None)
         )
         await db.commit()
@@ -47,7 +47,11 @@ async def _claim_next_task() -> tuple[str,str]|None:
             return None
         result = await db.execute(
             update(GraphBuildTask).where(GraphBuildTask.status == 'pending',GraphBuildTask.id==row.id)
-            .values(status='pending',run_token=token)
+            .values(
+                status='running',
+                run_token=token,
+                attempts=GraphBuildTask.attempts + 1,
+            )
         )
         await db.commit()
         return (row.id,token) if result.rowcount else None
@@ -73,8 +77,12 @@ async def _tick()->bool:
             async with graph_service.AsyncSessionLocal() as db:
                 await db.execute(
                     update(GraphBuildTask)
-                    .where(GraphBuildTask.status == 'pending',GraphBuildTask.id==task_id,
-                           GraphBuildTask.id == task_id).values(status='pending')
+                    .where(
+                        GraphBuildTask.status == 'running',
+                        GraphBuildTask.id == task_id,
+                        GraphBuildTask.run_token == token,
+                    )
+                    .values(status='pending', run_token=None)
                 )
                 await db.commit()
         except Exception as e:
