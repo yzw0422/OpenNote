@@ -92,6 +92,35 @@ export interface ReviewListData {
   total_count: number
 }
 
+/** AI 会话摘要（会话管理列表项） */
+export interface ChatSessionSummary {
+  id: string
+  title: string
+  pending_run_id: string | null
+  created_at: string | null
+  updated_at: string | null
+}
+
+/** AI 会话详情，history 为后端配对好的 [用户消息, 助手消息] */
+export interface ChatSessionDetail {
+  session_id: string
+  pending_run_id: string | null
+  history: [string, string][]
+}
+
+/** AI 流式事件 */
+export type ChatSSEEvent =
+  | { type: 'thinking'; stage?: string; content?: string; details?: Record<string, unknown> }
+  | { type: 'response'; content: string; session_id?: string }
+  | {
+      type: 'interrupt'
+      run_id: string
+      payload?: Record<string, unknown>
+      session_id?: string
+    }
+  | { type: 'error'; content: string; session_id?: string }
+  | { type: 'done'; session_id?: string }
+
 /** 知识库上传 SSE 事件 */
 export interface KnowledgeSSEMessage {
   event_type:

@@ -77,7 +77,7 @@ async def query_stream(
                 event = await thinking_queue.get()
                 if event is rag_done:
                     break
-                yield f"data: "+json.dumps({event},ensure_ascii=False)+"\n\n"
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
             result = await rag_task
             if result:
                 rag_context= result.context or ""
@@ -96,7 +96,8 @@ async def query_stream(
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
-                "Content-Type": "keep-alive",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
             }
         )
 class ResumeRequest(BaseModel):
@@ -145,6 +146,25 @@ async def get_approval(session_id:str,user_id:str=Depends(get_current_user_id)):
     info = await read_approval_snapshot(pending_run_id)
     return success_response(message="获取成功",data=info)
 
+@chat_router.post('/session')
+async def create_session(
+        user_id:str=Depends(get_current_user_id),
+        router_service=Depends(get_router_service)
+):
+    """显式创建空会话，返回新会话 id"""
+    session_id = str(uuid.uuid4())
+    data = await router_service.handle_create_session(session_id,user_id)
+    return success_response(message="创建成功",data=data)
+
+@chat_router.get('/sessions/me')
+async def get_my_sessions(
+        user_id:str=Depends(get_current_user_id),
+        router_service=Depends(get_router_service)
+):
+    """获取当前登录用户的会话列表（含标题、更新时间、待审批状态）"""
+    sessions = await router_service.handle_get_user_sessions(user_id,user_id)
+    return success_response(message="获取成功",data={"sessions":sessions})
+
 @chat_router.get('/session/{session_id}',response_model=SessionResponse)
 async def get_session(session_id:str,user_id:str=Depends(get_current_user_id),router_service=Depends(get_router_service)):
     """返回会话详情,使用user_id 验证"""
@@ -152,14 +172,18 @@ async def get_session(session_id:str,user_id:str=Depends(get_current_user_id),ro
     pending_run_id = await router_service.handle_get_pending_run_id(session_id,user_id)
     return success_response(message="获取成功",data=SessionResponse(history=history,session_id=session_id,pending_run_id=pending_run_id))
 
-@chat_router.get('sessions')
-async def get_all_sessions(router_service=Depends(get_router_service)):
-    """获取所有会话"""
-    session_ids = await router_service.handle_get_session_ids()
-    return success_response(message="获取成功",data={"sessions":session_ids})
+@chat_router.delete('/session/{session_id}')
+async def delete_session(
+        session_id:str,
+        user_id:str=Depends(get_current_user_id),
+        router_service=Depends(get_router_service)
+):
+    """删除当前用户的会话及其消息"""
+    await router_service.handle_delete_session(session_id,user_id)
+    return success_response(message="删除成功",data=None)
 
 @chat_router.get('/sessions/{user_id}')
-async def get_session(user_id:str,current_user_id:str=Depends(get_current_user_id),router_service=Depends(get_router_service)):
-    """获取用户会话"""
-    session_ids = await router_service.handle_get_user_sessions(user_id,current_user_id)
-    return success_response(message="获取成功",data={"sessions":session_ids})
+async def get_user_sessions(user_id:str,current_user_id:str=Depends(get_current_user_id),router_service=Depends(get_router_service)):
+    """获取用户会话（保留兼容路径，仅允许访问自己）"""
+    sessions = await router_service.handle_get_user_sessions(user_id,current_user_id)
+    return success_response(message="获取成功",data={"sessions":sessions})

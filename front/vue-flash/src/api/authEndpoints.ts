@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import { MOCK_AUTH_ENABLED, mockLogin, mockLogout, mockRegister } from '@/mocks/auth'
 
 const authEndpoints = {
   login: '/user/login',
@@ -32,14 +33,17 @@ export interface RefreshTokenResult {
 export const authendpointApi = {
   /** 登录 */
   login: (payload: LoginPayload) => {
+    if (MOCK_AUTH_ENABLED) return mockLogin(payload)
     return request.post(authEndpoints.login, payload)
   },
   /** 注册 */
   register: (payload: RegisterPayload) => {
+    if (MOCK_AUTH_ENABLED) return mockRegister(payload)
     return request.post(authEndpoints.register, payload)
   },
   /** 退出登录 */
   logout: () => {
+    if (MOCK_AUTH_ENABLED) return mockLogout()
     return request.post(authEndpoints.logout)
   },
   /** 刷新 token（旧 token 会立即失效，只能在过期前调用） */

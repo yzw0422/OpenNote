@@ -26,13 +26,17 @@ class ChatService:
         """处理获取所有会话逻辑"""
         return await sm.session_manager.get_all_session_ids()
 
-    async def handle_get_user_session(self,user_id:str,current_user_id:str)->list[dict]:
-        """处理获取用户会话逻辑"""
+    async def handle_create_session(self, session_id: str, user_id: str) -> dict:
+        """创建空会话（已存在时校验归属，不重复创建）"""
+        await sm.session_manager.get_session(session_id, user_id)
+        return {"session_id": session_id}
+
+    async def handle_get_user_sessions(self,user_id:str,current_user_id:str)->list[dict]:
+        """处理获取用户会话逻辑（返回标题、更新时间等摘要信息）"""
         if current_user_id != user_id:
             raise HTTPException(status_code=403,detail="Forbidden")
 
-        sessions = await sm.session_manager.get_all_session_ids(user_id)
-        return sessions
+        return await sm.session_manager.get_user_sessions(user_id)
     async def handle_reorder(self,query:str,documents:list[str])->list[dict[str,Any]]:
         """使用重排序模型对文档进行中文重排序"""
         try:

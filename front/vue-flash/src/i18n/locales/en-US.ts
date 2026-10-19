@@ -175,6 +175,23 @@ export default {
       project: 'Tech',
       other: 'Other',
     },
+    categoryManager: {
+      title: 'Manage Categories',
+      hint: 'Create or delete note categories',
+      addPlaceholder: 'New category name',
+      add: 'Add',
+      categoryCount: '{n} categories',
+      presetHint: 'Preset categories cannot be deleted',
+      delete: 'Delete',
+      cancel: 'Cancel',
+      close: 'Close',
+      empty: 'No categories yet',
+      nameRequired: 'Please enter a category name',
+      nameExists: 'Category name already exists',
+      deleteTitle: 'Delete Category',
+      deleteConfirm:
+        'Delete category "{name}"? Notes in this category will be moved to "Other".',
+    },
   },
   review: {
     title: 'Daily Review',

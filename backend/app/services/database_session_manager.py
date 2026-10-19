@@ -9,6 +9,8 @@
 - 会话锁可重入：agent 编排层为「整次 run」持锁后再调用本类方法不会自死锁。
 - 进程内锁只覆盖单进程；多 worker/多实例部署时，最终一致性仍由数据库主键约束兜底。
 """
+from datetime import datetime
+
 from app.core.logger_handler import logger
 from app.db.db_config import AsyncSessionLocal
 from app.models.chat_history import ChatMessage, ChatSession
@@ -132,6 +134,9 @@ class DatabaseSessionManager:
                     role="assistant",
                     content=assistant_message
                 ))
+
+                # 有新消息时刷新会话更新时间，保证会话列表按最近使用排序
+                session.updated_at = datetime.now()
 
                 await db.commit()
                 logger.info(f"【数据库会话管理】添加消息到会话: {session_id} 属于用户: {user_id}")
