@@ -27,9 +27,10 @@ CREATE TABLE `agent_checkpoints` (
 );
 
 CREATE TABLE `chat_sessions` (
-    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `id` VARCHAR(64) NOT NULL,
     `user_id` VARCHAR(36) NOT NULL,
     `title` VARCHAR(255) NOT NULL,
+    `pending_run_id` VARCHAR(64) NULL,
     `metadata` JSON NOT NULL,
     `created_at` DATETIME NOT NULL,
     `updated_at` DATETIME NOT NULL,
@@ -220,6 +221,7 @@ CREATE INDEX `ix_agent_checkpoints_thread_id` ON `agent_checkpoints` (`thread_id
 CREATE INDEX `ix_chat_messages_id` ON `chat_messages` (`id`);
 CREATE INDEX `ix_chat_sessions_id` ON `chat_sessions` (`id`);
 CREATE INDEX `ix_chat_sessions_user_id` ON `chat_sessions` (`user_id`);
+CREATE INDEX `ix_chat_sessions_pending_run_id` ON `chat_sessions` (`pending_run_id`);
 CREATE INDEX `ix_graph_build_tasks_source_id` ON `graph_build_tasks` (`source_id`);
 CREATE INDEX `ix_graph_build_tasks_user_id` ON `graph_build_tasks` (`user_id`);
 CREATE INDEX `ix_graph_docs_user_id` ON `graph_docs` (`user_id`);
