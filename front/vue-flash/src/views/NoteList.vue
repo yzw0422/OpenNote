@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import CategoryManageDialog from '@/components/notes/CategoryManageDialog.vue'
 import iconAdd from '../assets/sessionicon/ic_public_add_filled.svg'
 import iconSearch from '../assets/layoutasideicon/ic_public_input_search.svg'
 import iconFolder from '../assets/layoutasideicon/ic_public_folder.svg'
@@ -23,6 +24,8 @@ const CATEGORY_KEYS = ['work', 'study', 'life', 'project', 'other'] as const
 
 const activeCategory = ref('')
 const keyword = ref('')
+/** 分类管理弹窗是否显示 */
+const showCategoryManager = ref(false)
 
 /** 分类选项：全部 + 预置分类 */
 const categories = computed(() => [
@@ -145,7 +148,7 @@ const filteredNotes = computed(() => {
         <img class="search-icon" :src="iconSearch" alt="" />
         <input v-model="keyword" type="text" :placeholder="t('note.searchPlaceholder')" />
       </div>
-      <button type="button" class="manage-btn">
+      <button type="button" class="manage-btn" @click="showCategoryManager = true">
         <img :src="iconFolder" alt="" />
         {{ t('note.manageCategory') }}
       </button>
@@ -186,6 +189,9 @@ const filteredNotes = computed(() => {
     <!-- 空状态 -->
     <div v-else class="empty">{{ t('note.empty') }}</div>
   </div>
+
+  <!-- 分类管理弹窗 -->
+  <CategoryManageDialog v-model:open="showCategoryManager" />
 </template>
 
 <style scoped lang="scss">

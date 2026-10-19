@@ -14,4 +14,11 @@ export const endpoints = {
   reviewToday: '/review/today',
   reviewDone: (id: string) => `/review/done/${id}`,
   reviewQuestion: (id: string) => `/review/question/${id}`,
+
+  // AI 对话与会话
+  chatQueryStream: '/chat/agent/query/stream',
+  chatResume: '/chat/agent/resume',
+  chatSessionsMe: '/chat/sessions/me',
+  chatSessionCreate: '/chat/session',
+  chatSession: (id: string) => `/chat/session/${id}`,
 } as const
