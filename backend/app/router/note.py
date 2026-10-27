@@ -43,7 +43,7 @@ async def create_note(
     note = await init_manager.note_service.create_note(db,user_id,payload)
     return success_response(message="笔记创建成功",data=note)
 
-@note_router.get('list')
+@note_router.get('/list')
 async def list_notes(
         user_id:str =Depends(get_current_user_id),
         db:AsyncSession=Depends(get_db),
@@ -193,7 +193,7 @@ async def update_note(
     note = await init_manager.note_service.update_note(db,note_id,user_id,payload)
     if not note:
         return success_response(message="笔记不存在")
-    return success_response(message="笔记更新成功",data=payload)
+    return success_response(message="笔记更新成功",data=note)
 
 @note_router.put("/{note_id}/pin")
 async def toggle_pin(

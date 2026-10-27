@@ -147,3 +147,106 @@ export interface KnowledgeSSEMessage {
   status?: string
   error_message?: string
 }
+
+/** 笔记 */
+export interface Note {
+  id: string
+  user_id: string
+  title: string
+  content: string
+  tags: string[] | null
+  category: string | null
+  is_pinned: boolean
+  created_at: string | null
+  updated_at: string | null
+}
+
+/** 笔记列表 */
+export interface NoteListData {
+  notes: Note[]
+  total: number
+}
+
+/** 笔记搜索结果 */
+export interface NoteSearchData {
+  notes: Note[]
+  total_count: number
+}
+
+/** 笔记分类统计项 */
+export interface NoteCategoryStat {
+  category: string
+  count: number
+}
+
+/** 笔记统计 */
+export interface NoteStatsData {
+  total: number
+  categories: NoteCategoryStat[]
+  uncategorized: number
+}
+
+/** 新建笔记 */
+export interface NoteCreatePayload {
+  title: string
+  content: string
+  category?: string | null
+  tags?: string[] | null
+}
+
+/** 更新笔记 */
+export interface NoteUpdatePayload {
+  title?: string
+  content?: string
+  category?: string
+  tags?: string[]
+  is_pinned?: boolean
+}
+
+/** 关联笔记/知识库片段 */
+export interface RelatedNote {
+  id: string
+  title: string
+  content_preview: string
+  content?: string
+  similarity: number
+  source: 'note' | 'knowledge_base' | string
+}
+
+/** AI 补全结果 */
+export interface NoteAutocompleteData {
+  completion: string
+}
+
+/** 分类管理项 */
+export interface CategoryItem {
+  key: string
+  label: string
+  count: number
+}
+
+/** 笔记模板 */
+export interface NoteTemplate {
+  id: string
+  user_id: string
+  name: string
+  icon: string
+  category: string
+  title: string
+  content: string
+  tags: string[] | null
+  is_default: boolean
+  sort_order: number
+  created_at: string | null
+  updated_at: string | null
+}
+
+/** 模板创建/更新请求 */
+export interface NoteTemplatePayload {
+  name?: string
+  icon?: string
+  category?: string
+  title?: string
+  content?: string
+  tags?: string[]
+}
