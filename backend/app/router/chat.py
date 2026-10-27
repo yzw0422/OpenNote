@@ -8,12 +8,14 @@ chat 路由：Agent 对话（流式/非流式）与 Agentic Rag 前置检索编�
 import asyncio
 import json
 import uuid
+from typing import Annotated, Literal
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRouter
-from pydantic import BaseModel,Field
+from pydantic import BaseModel, ConfigDict, Field
 from app.agent.agent import (
+    get_active_pending_run_id,
     get_agent_resume_stream_response,
     get_agent_stream_response,
     read_approval_snapshot,
@@ -31,6 +33,22 @@ from app.utils.auth_utils import get_current_user_id
 
 chat_router = APIRouter(prefix="/chat",tags=["chat"])
 
+SSE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "X-Accel-Buffering": "no",
+}
+
+async def _cancel_task(task:asyncio.Task)->None:
+    if not task.done():
+        task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+def _sse(data:dict)->str:
+    return f"data: {json.dumps(data,ensure_ascii=False)}\n\n"
+
 def get_router_service():
     from app.services.chat_service import get_router_service as _get_router_service
     return _get_router_service()
@@ -38,11 +56,27 @@ def get_router_service():
 @chat_router.post("/agent/query/stream")
 async def query_stream(
         request:QueryRequest,
+        http_request:Request,
         user_id:str = Depends(get_current_user_id),
         _:None=Depends(rate_limit(limit=10,window=60))
 ):
     """Agent流式输出"""
     session_id = request.session_id or str(uuid.uuid4())
+    active_pending = await get_active_pending_run_id(session_id,user_id)
+    if active_pending:
+        async def stream_pending_error():
+            yield _sse({
+                "type":"error",
+                "content":"PENDING_EXISTS",
+                "session_id":session_id,
+            })
+            yield _sse({"type":"done"})
+        return StreamingResponse(
+            stream_pending_error(),
+            media_type="text/event-stream",
+            headers=SSE_HEADERS,
+        )
+
     async def stream_with_rag_thinking():
         """实时转发 Agentic RAG 思考事件，再转发 Agent 流式响应"""
         from app.core.logger_handler import logger
@@ -66,18 +100,24 @@ async def query_stream(
         rag_task = asyncio.create_task(run_rag())
         try:
             # 先发占位符号
-            yield "data: "+json.dumps({
+            yield _sse({
                 "type":"thinking",
                 "stage":"agentic_plan",
                 "content":"正在规划检索策略",
                 "details":{"placeholder":True},
-            },ensure_ascii=False)+"\n\n"
+            })
 
             while True:
-                event = await thinking_queue.get()
+                if await http_request.is_disconnected():
+                    logger.info(f"客户端已断开，取消 RAG session={session_id}")
+                    return
+                try:
+                    event = await asyncio.wait_for(thinking_queue.get(),timeout=0.1)
+                except TimeoutError:
+                    continue
                 if event is rag_done:
                     break
-                yield f"data: "+json.dumps({event},ensure_ascii=False)+"\n\n"
+                yield _sse(event)
             result = await rag_task
             if result:
                 rag_context= result.context or ""
@@ -85,53 +125,89 @@ async def query_stream(
             searched_queries = build_pre_search_queries(request.query,result)
 
             async for chunk in get_agent_stream_response(
-                request.query,session_id,user_id,rag_context=rag_context,rag_searched_queries=searched_queries
+                request.query,
+                session_id,
+                user_id,
+                rag_context=rag_context,
+                rag_searched_queries=searched_queries,
+                is_disconnected=http_request.is_disconnected,
             ):
                 yield chunk
         finally:
-            if not rag_task.done():
-                rag_task.cancel()
+            await _cancel_task(rag_task)
     return StreamingResponse(
             stream_with_rag_thinking(),
             media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "Content-Type": "keep-alive",
-            }
+            headers=SSE_HEADERS,
         )
+class EditedAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    args: dict = Field(default_factory=dict)
+
+class ApproveDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["approve"]
+
+class RejectDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["reject"]
+    message: str | None = Field(default=None,max_length=2000)
+
+class EditDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["edit"]
+    edited_action: EditedAction
+
+ResumeDecision = Annotated[
+    ApproveDecision | RejectDecision | EditDecision,
+    Field(discriminator="type"),
+]
+
 class ResumeRequest(BaseModel):
-    session_id: str
-    decisions:list[dict]=Field(default_factory=list)
+    session_id: str = Field(min_length=1)
+    decisions: list[ResumeDecision] = Field(min_length=1)
 
 @chat_router.post("/agent/resume")
 async def resume_stream(
         request:ResumeRequest,
+        http_request:Request,
         user_id:str = Depends(get_current_user_id),
         _:None = Depends(rate_limit(limit=10,window=60))
 ):
     """恢复被中断的 Agent run( decisions : [{"type":"approve"|"reject", ....}])"""
-    pending_run_id = await sm.session_manager.get_pending_run_id(request.session_id,user_id)
+    pending_run_id = await get_active_pending_run_id(request.session_id,user_id)
     if not pending_run_id:
         async def stream_error():
-            yield f"data: {json.dumps({"type":"error",'content':'RESUME_MISMATCH'},ensure_ascii=False)}\n\n"
-            yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
-        return StreamingResponse(stream_error(),media_type="text/event-stream")
+            yield _sse({"type":"error","content":"RESUME_MISMATCH"})
+            yield _sse({"type":"done"})
+        return StreamingResponse(
+            stream_error(),
+            media_type="text/event-stream",
+            headers=SSE_HEADERS,
+        )
 
     async def stream_resum():
         async for chunk in get_agent_resume_stream_response(
             session_id=request.session_id,user_id=user_id,
-            run_id=pending_run_id,decisions=request.decisions,
+            run_id=pending_run_id,
+            decisions=request.decisions,
+            is_disconnected=http_request.is_disconnected,
         ):
             yield chunk
     return StreamingResponse(stream_resum(),
                              media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache","Connection": "keep-alive"}
+                             headers=SSE_HEADERS,
                              )
 
 @chat_router.get('/session/{session_id}/pending')
 async def get_pending(session_id:str,user_id:str=Depends(get_current_user_id)):
     """返回待审批中断元数据（含原始query）; 无pending 返回null"""
-    pending_run_id = await sm.session_manager.get_pending_run_id(session_id,user_id)
+    pending_run_id = await get_active_pending_run_id(session_id,user_id)
     if not pending_run_id:
         return success_response(data=None)
     info = await read_pending_interrupt(pending_run_id)
@@ -139,7 +215,7 @@ async def get_pending(session_id:str,user_id:str=Depends(get_current_user_id)):
 @chat_router.get('/session/{session_id}/approval')
 async def get_approval(session_id:str,user_id:str=Depends(get_current_user_id)):
     """返回待审批中断元数据（含原始query）; 无pending 返回null"""
-    pending_run_id = await sm.session_manager.get_pending_run_id(session_id,user_id)
+    pending_run_id = await get_active_pending_run_id(session_id,user_id)
     if not pending_run_id:
         return success_response(data=None)
     info = await read_approval_snapshot(pending_run_id)
@@ -149,7 +225,7 @@ async def get_approval(session_id:str,user_id:str=Depends(get_current_user_id)):
 async def get_session(session_id:str,user_id:str=Depends(get_current_user_id),router_service=Depends(get_router_service)):
     """返回会话详情,使用user_id 验证"""
     history = await sm.session_manager.get_history(session_id,user_id)
-    pending_run_id = await router_service.handle_get_pending_run_id(session_id,user_id)
+    pending_run_id = await get_active_pending_run_id(session_id,user_id)
     return success_response(message="获取成功",data=SessionResponse(history=history,session_id=session_id,pending_run_id=pending_run_id))
 
 @chat_router.get('sessions')

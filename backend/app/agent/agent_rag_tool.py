@@ -35,7 +35,13 @@ def normalize_query(query: str)->str:
 def init_rag_guard(rag_searched_queries:list[str]|None)->None:
     """初始化请求级护栏：searched 预置前置管线已检索的 query(字符归一化后)"""
     rag_guard_var.set(
-        {"count":0,"searched":{normalize_query(query) for query in rag_searched_queries}}
+        {
+            "count":0,
+            "searched":{
+                normalize_query(query)
+                for query in (rag_searched_queries or [])
+            },
+        }
     )
 def _format_supplementary_retrieval(
         query:str,

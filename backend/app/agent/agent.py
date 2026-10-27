@@ -12,7 +12,7 @@ import asyncio
 import inspect
 import json
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 
 import aiohttp
 from langchain.agents import create_agent
@@ -167,6 +167,22 @@ def _build_chat_history(history:list[tuple]|None)->list[BaseMessage]:
             chat_history.append((AIMessage(content=assistant_msg)))
     return chat_history
 
+def _content_to_text(content)->str:
+    """把消息内容归一化为纯文本，兼容字符串、内容块和空值。"""
+    if isinstance(content,str):
+        return content
+    if isinstance(content,list):
+        parts = []
+        for item in content:
+            if isinstance(item,dict):
+                parts.append(str(item.get("text","")))
+            elif item is not None:
+                parts.append(str(item))
+        return "".join(parts)
+    if content is None:
+        return ""
+    return str(content)
+
 def _collect_steps(messages:list[BaseMessage])->list[dict]:
     """从消息状态中提取工具调用步骤（AIMessage.tool_calls <-> ToolMessage）"""
     steps = []
@@ -177,7 +193,7 @@ def _collect_steps(messages:list[BaseMessage])->list[dict]:
             tool_output = None
             for other in messages:
                 if isinstance(other,ToolMessage) and other.tool_call_id==tool_call.get("id"):
-                    tool_output = other
+                    tool_output = _content_to_text(other.content)
                     break
             steps.append({
                 "thought":None,
@@ -201,6 +217,7 @@ async def get_agent_response(
     thread_id = str(uuid.uuid4())
     saver = None
     saw_interrupt = False
+    steps = []
 
     try:
 
@@ -322,19 +339,49 @@ async def _pending_is_active(pending_run_id:str)->bool:
     """pending 指向的 run 是否仍在等审批。
 
         审批完成后 thread 会被保留（供查看审批前快照），此时最新 checkpoint
-        已无中断。读不到/异常一律按 active 处理：宁可挡住新问题，也不丢审批现场。
-        saver 无 aget_tuple 方法时（如单测替身）同样按 active 处理，保持旧行为。
+        已无中断。checkpoint 不存在或读取异常说明 pending 已失效；此时放行新问题，
+        避免一条坏记录永久阻塞会话。
     """
     saver = get_checkpoint()
     if getattr(saver,"aget_tuple",None) is None:
-        return True
+        logger.warning(f"pending {pending_run_id} 无法校验：checkpointer 缺少 aget_tuple")
+        return False
     try:
         tup = await saver.aget_tuple(_thread_config(pending_run_id))
     except Exception as e:
-        return True
+        logger.warning(f"pending {pending_run_id} 校验失败，按失效处理：{str(e)}")
+        return False
     if tup is None:
-        return True
-    return _write_have_interrupt(tup.pending_writes)
+        logger.warning(f"pending {pending_run_id} 对应的 checkpoint 不存在，按失效处理")
+        return False
+    try:
+        return _write_have_interrupt(tup.pending_writes)
+    except Exception as e:
+        logger.warning(f"pending {pending_run_id} 的 checkpoint 数据异常，按失效处理：{str(e)}")
+        return False
+
+async def get_active_pending_run_id(session_id:str,user_id:str)->str|None:
+    """返回仍然有效的 pending_run_id，并清理指向不存在/已结束 checkpoint 的旧记录。"""
+    try:
+        pending_run_id = await sm.session_manager.get_pending_run_id(session_id,user_id)
+    except Exception as e:
+        logger.warning(f"读取会话 {session_id} 的 pending 失败：{str(e)}")
+        return None
+    if not pending_run_id:
+        return None
+    if await _pending_is_active(pending_run_id):
+        return pending_run_id
+
+    # 清理前在会话锁内复查，避免与同进程内刚建立的 pending 发生竞争。
+    async with get_session_lock(session_id):
+        current = await sm.session_manager.get_pending_run_id(session_id,user_id)
+        if not current:
+            return None
+        if await _pending_is_active(current):
+            return current
+        await sm.session_manager.set_pending_run_id(session_id,user_id,None)
+        logger.warning(f"已清理会话 {session_id} 的失效 pending：{current}")
+        return None
 
 async def read_approval_snapshot(run_id:str)->dict|None:
     """读取该 run 的审批前快照（含已审批完成）：扫描 thread 历史找最新 __interrupt__。
@@ -398,12 +445,27 @@ async def read_approval_snapshot(run_id:str)->dict|None:
 
 def _message_text(output)->str:
     """从模型消息/终态输出提取文本"""
-    content = getattr(output,"content",None)
-    if isinstance(content,str):
-        return content
-    if isinstance(content,list):
-        return "".join(item.get("text","") for item in content if isinstance(item,dict))
-    return ""
+    return _content_to_text(getattr(output,"content",None))
+
+async def _cancel_background_task(task:asyncio.Task)->None:
+    """取消后台任务并等待其清理完成；可由 async generator 的 finally 安全调用。"""
+    if not task.done():
+        task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    except Exception as e:
+        logger.warning(f"等待后台任务退出时出错：{str(e)}")
+
+async def _client_disconnected(check:Callable[[],Awaitable[bool]]|None)->bool:
+    """执行可选的客户端断开检查；检查失败不应中断正常生成。"""
+    if check is None:
+        return False
+    try:
+        return await check()
+    except RuntimeError:
+        return False
 
 async def _emit_agent_event(agent,inputs,config,thinking_queue,full_response):
     """执行 astream_event 并转发thinking/response 事件
@@ -474,6 +536,7 @@ async def get_agent_stream_response(
         custom_tools:list[BaseTool]=None,
         rag_context:str="",
         rag_searched_queries:list[str]|None=None,
+        is_disconnected:Callable[[],Awaitable[bool]]|None=None,
         **kwargs
 )->AsyncGenerator:
     """获取 Agent 流式响应（含 HITL 中断）。
@@ -507,8 +570,8 @@ async def get_agent_stream_response(
 
                     # 顶层守卫：仍在等审批时拒绝新问题；已审批完成的历史pending
                     # (thread被保留供查看)放行，其pending 会在下次中断时被覆盖。
-                    pending = await sm.session_manager.get_pending_run_id(session_id,user_id)
-                    if pending and await _pending_is_active(pending):
+                    pending = await get_active_pending_run_id(session_id,user_id)
+                    if pending:
                         agent_result_holder['error'] = "PENDING_EXISTS"
                         return
                     history = await sm.session_manager.get_history(session_id,user_id)
@@ -523,7 +586,7 @@ async def get_agent_stream_response(
                         **kwargs
                     )
                     full_response=[]
-                    inputs ={"messages":[*chat_history,HumanMessage(chat_history)]}
+                    inputs ={"messages":[*chat_history,HumanMessage(content=query)]}
                     config = _thread_config(run_id)
                     interrupted,error = await _emit_agent_event(agent,inputs,config,thinking_queue,full_response)
                     if error:
@@ -564,9 +627,13 @@ async def get_agent_stream_response(
     try:
         yield f"data: {json.dumps({'type':'response','content':'','session_id':session_id},ensure_ascii=False)}\n\n"
         while not agent_done.is_set():
+            if await _client_disconnected(is_disconnected):
+                logger.info(f"客户端已断开，取消 Agent run {run_id}")
+                return
             try:
                 event = await asyncio.wait_for(thinking_queue.get(),timeout=0.1)
                 yield f"data: {json.dumps(event,ensure_ascii=False)}\n\n"
+                thinking_queue.task_done()
             except TimeoutError:
                 continue
             while not thinking_queue.empty():
@@ -576,47 +643,49 @@ async def get_agent_stream_response(
                     thinking_queue.task_done()
                 except asyncio.QueueEmpty:
                     break
-            await agent_task
+        await agent_task
+        while not thinking_queue.empty():
+            try:
+                event = thinking_queue.get_nowait()
+                yield f"data: {json.dumps(event,ensure_ascii=False)}\n\n"
+                thinking_queue.task_done()
+            except asyncio.QueueEmpty:
+                break
 
-            if agent_result_holder.get('interrupt') :
-                payload = agent_result_holder['interrupt']
-                yield f"data: {json.dumps({'type':'interrupt',**payload,'session_id':session_id},ensure_ascii=False)}\n\n"
-            if agent_result_holder.get('error') :
-                content = agent_result_holder['error']
-                yield f"data: {json.dumps({'type':'error','content':content,'session_id':session_id},ensure_ascii=False)}\n\n"
-                yield f"data: {json.dumps({'type':'done'},ensure_ascii=False)}\n\n"
-
-            response = agent_result_holder.get('response') or "抱歉，我无法回答您的问题"
-            yield f"data: {json.dumps(({'type':'done','session_id':session_id}),ensure_ascii=False)}\n\n"
+        if agent_result_holder.get('interrupt'):
+            payload = agent_result_holder['interrupt']
+            yield f"data: {json.dumps({'type':'interrupt',**payload,'session_id':session_id},ensure_ascii=False)}\n\n"
+            return
+        if agent_result_holder.get('error'):
+            content = agent_result_holder['error']
+            yield f"data: {json.dumps({'type':'error','content':content,'session_id':session_id},ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type':'done'},ensure_ascii=False)}\n\n"
+            return
+        yield f"data: {json.dumps({'type':'done','session_id':session_id},ensure_ascii=False)}\n\n"
+    except asyncio.CancelledError:
+        logger.info(f"Agent 请求被取消，停止 run {run_id}")
+        raise
     except Exception as e:
         logger.warning(f"处理代理响应时出错：{str(e)}")
-        agent_task.cancel()
-        try:
-            await agent_task
-        except asyncio.CancelledError:
-            pass
-        #外部取消/断开兜底：无中断且非守卫路径才删（run_agent 的finally）
-        # 通常已删除，此处为幂等兜底，守卫删除永不抛错
-        if agent_result_holder.get('interrupt') is None and agent_result_holder.get('error') !="PENDING_EXISTS":
-            try:
-                await get_checkpoint().adelete_thread(run_id)
-            except Exception as e:
-                logger.warning(f"删除本 run {run_id} 失败(可忽略)：{str(e)}")
         error_message = f"错误：{str(e)}"
         yield f"data: {json.dumps({'type':'error','content':error_message,'session_id':session_id},ensure_ascii=False)}\n\n"
         yield f"data: {json.dumps({'type':'done'},ensure_ascii=False)}\n\n"
+    finally:
+        # GeneratorExit、请求取消和任意提前 return 都会进入这里。
+        await _cancel_background_task(agent_task)
 
 async def get_agent_resume_stream_response(
         session_id:str,
         user_id:str,
         run_id:str,
-        decisions:list[dict],
+        decisions:list,
         custom_tools:list[BaseTool]|None=None,
+        is_disconnected:Callable[[],Awaitable[bool]]|None=None,
         **kwargs
 )->AsyncGenerator[str,None]:
     """以相同 thread 恢复被中断的 run(Command(resume=...))
     - 校验该会话确有 pending_run_id == run_id,否则error
-    - 完成： 镜像落库；thread 与 pending保留
+    - 完成：镜像落库、thread 保留供审计，并清除 pending
     - 再次 resume 同一完成run：ALREADY_COMPLETED error 帧(不重复执行)
     - 再次中断：更新payload 再发 interrupt 帧
     - 出错：不删thread、不清pending
@@ -636,7 +705,7 @@ async def get_agent_resume_stream_response(
             async with get_session_lock(session_id):
                 set_current_user_id(user_id)
                 set_thinking_callback(thinking_callback)
-                pending = await sm.session_manager.get_pending_run_id(session_id,user_id)
+                pending = await get_active_pending_run_id(session_id,user_id)
                 if pending!=run_id:
                     agent_result_holder['error'] = "RESUME_MISMATCH"
                     return
@@ -659,7 +728,13 @@ async def get_agent_resume_stream_response(
                     custom_tools=custom_tools,**kwargs
                 )
                 config = _thread_config(run_id)
-                command = Command(resume={"decisions":decisions})
+                decision_payloads = [
+                    decision.model_dump(exclude_none=True)
+                    if hasattr(decision,"model_dump")
+                    else decision
+                    for decision in decisions
+                ]
+                command = Command(resume={"decisions":decision_payloads})
                 full_response = []
                 interrupted,error = await _emit_agent_event(
                     agent,command,config,thinking_queue,full_response
@@ -679,6 +754,8 @@ async def get_agent_resume_stream_response(
                 response = "".join(full_response) if full_response else "抱歉，我无法回答您的问题"
                 await sm.session_manager.add_message(session_id,user_id,query or "未知问题",response)
                 agent_result_holder['response'] = response
+                await sm.session_manager.set_pending_run_id(session_id,user_id,None)
+
         except Exception as e:
             logger.error(f'恢复Agent运行时出错：{str(e)}')
             agent_result_holder['error'] = str(e)
@@ -689,6 +766,9 @@ async def get_agent_resume_stream_response(
     try:
         yield f"data: {json.dumps({'type': 'response', 'content': '', 'session_id': session_id}, ensure_ascii=False)}\n\n"
         while not agent_done.is_set():
+            if await _client_disconnected(is_disconnected):
+                logger.info(f"客户端已断开，取消 Agent resume run {run_id}")
+                return
             try:
                 event = await asyncio.wait_for(thinking_queue.get(), timeout=0.1)
                 yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
@@ -713,13 +793,13 @@ async def get_agent_resume_stream_response(
             yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
             return
         yield f"data: {json.dumps({'type': 'done', 'session_id': session_id}, ensure_ascii=False)}\n\n"
+    except asyncio.CancelledError:
+        logger.info(f"Agent resume 请求被取消，停止 run {run_id}")
+        raise
     except Exception as e:
         logger.error(f"【Agent恢复响应】处理请求失败: {e}", exc_info=True)
-        agent_task.cancel()
-        try:
-            await agent_task
-        except asyncio.CancelledError:
-            pass
         yield f"data: {json.dumps({'type': 'error', 'content': f'错误: {str(e)}', 'session_id': session_id}, ensure_ascii=False)}\n\n"
         yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
+    finally:
+        await _cancel_background_task(agent_task)
 

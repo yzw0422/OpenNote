@@ -1,3 +1,5 @@
+from typing import Any
+
 from pydantic import BaseModel
 
 class QueryRequest(BaseModel):
@@ -22,6 +24,7 @@ class AgentStep(BaseModel):
     thought: str|None = None
     tool:str|None = None
     tool_name:str|None = None
+    tool_input:dict[str,Any]|None = None
     tool_output:str|None = None
 
 class AgentResponse(BaseModel):
