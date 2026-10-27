@@ -15,6 +15,29 @@ export const endpoints = {
   reviewDone: (id: string) => `/review/done/${id}`,
   reviewQuestion: (id: string) => `/review/question/${id}`,
 
+  // 笔记
+  noteList: '/note/list',
+  noteSearch: '/note/search',
+  noteStats: '/note/stats',
+  noteCreate: '/note/create',
+  noteDetail: (id: string) => `/note/${id}`,
+  notePin: (id: string) => `/note/${id}/pin`,
+  noteBatchDelete: '/note/batch/delete',
+  noteBatchDownload: '/note/batch/download',
+  noteBatchCategory: '/note/batch/category',
+  noteBatchPin: '/note/batch/pin',
+  noteDeleteCategory: (category: string) => `/note/category/${encodeURIComponent(category)}`,
+  noteRelated: (id: string) => `/note/${id}/related`,
+  noteDownload: (id: string) => `/note/${id}/download`,
+  noteAutocomplete: '/note/autocomplete',
+
+  // 笔记模板
+  noteTemplateList: '/note_template/list',
+  noteTemplateCreate: '/note_template/create',
+  noteTemplateReorder: '/note_template/reorder',
+  noteTemplateUpdate: (id: string) => `/note_template/${id}`,
+  noteTemplateDelete: (id: string) => `/note_template/${id}`,
+
   // AI 对话与会话
   chatQueryStream: '/chat/agent/query/stream',
   chatResume: '/chat/agent/resume',

@@ -1,148 +1,308 @@
-<!-- 笔记列表页面：标题、新建笔记、搜索、分类筛选与笔记列表（静态数据） -->
+<!-- 笔记列表页面：搜索、分类筛选、分页、置顶、批量操作与新建笔记 -->
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { notesApi } from '@/api/notes'
 import CategoryManageDialog from '@/components/notes/CategoryManageDialog.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import ToastMessage from '@/components/ToastMessage.vue'
+import {
+  CATEGORY_ORDER_KEY,
+  EXTRA_CATEGORY_KEY,
+  collectCategoryKeys,
+  loadStringList,
+} from '@/utils/noteCategories'
+import type { CategoryItem, Note, NoteStatsData } from '@/types'
 import iconAdd from '../assets/sessionicon/ic_public_add_filled.svg'
 import iconSearch from '../assets/layoutasideicon/ic_public_input_search.svg'
 import iconFolder from '../assets/layoutasideicon/ic_public_folder.svg'
 
 const { t } = useI18n()
+const router = useRouter()
 
-/** 单条笔记（静态示例数据） */
-interface NoteItem {
-  id: number
-  title: string
-  excerpt: string
-  tags: string[]
-  category: string
-  date: string
+const PAGE_SIZE = 10
+const KNOWN_CATEGORIES = ['work', 'study', 'life', 'project', 'other']
+
+const notes = ref<Note[]>([])
+const total = ref(0)
+const page = ref(1)
+const loading = ref(true)
+const keyword = ref('')
+const activeCategory = ref('')
+const searchResults = ref<Note[] | null>(null)
+const stats = ref<NoteStatsData | null>(null)
+
+const categoryOrder = ref<string[]>(loadStringList(CATEGORY_ORDER_KEY))
+const extraCategories = ref<string[]>(loadStringList(EXTRA_CATEGORY_KEY))
+
+function persistCategories() {
+  localStorage.setItem(CATEGORY_ORDER_KEY, JSON.stringify(categoryOrder.value))
+  localStorage.setItem(EXTRA_CATEGORY_KEY, JSON.stringify(extraCategories.value))
 }
 
-/** 分类筛选项的 key，'' 代表「全部」 */
-const CATEGORY_KEYS = ['work', 'study', 'life', 'project', 'other'] as const
-
-const activeCategory = ref('')
-const keyword = ref('')
-/** 分类管理弹窗是否显示 */
+/** 当前鼠标悬停的笔记；用状态控制而不是 CSS :hover，便于点击后立即取消高亮 */
+const hoveredId = ref<string | null>(null)
+/** 点击进入编辑页的笔记，鼠标不移出时不再显示悬停边框 */
+const suppressHoverId = ref<string | null>(null)
 const showCategoryManager = ref(false)
+const deleteTarget = ref<Note | null>(null)
+const deleting = ref(false)
 
-/** 分类选项：全部 + 预置分类 */
+const toast = ref<{ message: string; type: 'success' | 'error' }>({
+  message: '',
+  type: 'error',
+})
+let toastTimer: ReturnType<typeof setTimeout> | undefined
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+
+/** 关闭页面时清理定时器 */
+onUnmounted(() => {
+  clearTimeout(toastTimer)
+  clearTimeout(searchTimer)
+})
+
+function showToast(message: string, type: 'success' | 'error' = 'error') {
+  toast.value = { message, type }
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => {
+    toast.value = { message: '', type }
+  }, 3000)
+}
+
+function categoryLabel(category: string) {
+  if (!category) return t('note.uncategorized')
+  return KNOWN_CATEGORIES.includes(category) ? t(`note.categories.${category}`) : category
+}
+
+/** 当前所有分类（预设 + 统计 + 本地新建），按分类管理里的顺序排列 */
+const categoryItems = computed<CategoryItem[]>(() => {
+  const statCategories = stats.value?.categories ?? []
+  const counts = new Map(statCategories.map((item) => [item.category, item.count]))
+  const keys = collectCategoryKeys(
+    statCategories.map((item) => item.category),
+    extraCategories.value,
+    categoryOrder.value,
+  )
+  return keys.map((key) => ({
+    key,
+    label: categoryLabel(key),
+    count: counts.get(key) ?? 0,
+  }))
+})
+
+/** 分类筛选项：全部分类 + 全部 */
 const categories = computed(() => [
-  { value: '', label: t('note.all') },
-  ...CATEGORY_KEYS.map((key) => ({ value: key, label: t(`note.categories.${key}`) })),
+  { key: '', label: t('note.all'), count: stats.value?.total ?? total.value },
+  ...categoryItems.value,
 ])
 
-/** 静态笔记数据 */
-const notes: NoteItem[] = [
-  {
-    id: 1,
-    title: 'React Hooks 核心原理',
-    excerpt:
-      'useState 和 useEffect 是 React 最常用的两个 Hook。useState 用于在函数组件中管理状态，useEffect 用于处理副作用……',
-    tags: ['React', '前端', 'Hooks'],
-    category: 'study',
-    date: '9月21日',
-  },
-  {
-    id: 2,
-    title: '数据库索引与查询优化',
-    excerpt:
-      'B+ 树索引是关系型数据库中最常用的索引结构。合理使用索引可以大幅提升查询性能，但过多的索引会拖慢写入速度……',
-    tags: ['数据库', 'MySQL', '性能'],
-    category: 'study',
-    date: '9月20日',
-  },
-  {
-    id: 3,
-    title: 'TCP 三次握手与四次挥手',
-    excerpt:
-      'TCP 建立连接需要三次握手，确保双方都具备收发能力。断开连接则需要四次挥手，因为 TCP 连接是全双工的……',
-    tags: ['网络', 'TCP/IP', '面试'],
-    category: 'study',
-    date: '9月19日',
-  },
-  {
-    id: 4,
-    title: 'RAG 技术要点整理',
-    excerpt:
-      'RAG（检索增强生成）把信息检索与大模型生成结合，先根据问题检索相关资料，再让模型基于这些资料作答……',
-    tags: ['RAG', '大模型', '检索'],
-    category: 'project',
-    date: '9月18日',
-  },
-  {
-    id: 5,
-    title: 'Transformer 架构笔记',
-    excerpt:
-      'Transformer 抛弃了循环结构，完全基于注意力机制建模序列，是现代大模型的基石……',
-    tags: ['Transformer', '注意力机制'],
-    category: 'project',
-    date: '9月18日',
-  },
-  {
-    id: 6,
-    title: '产品需求评审记录',
-    excerpt:
-      '本期优先实现知识库上传、AI 对话与笔记管理三个模块，问答结果需给出引用来源……',
-    tags: ['产品', '评审', '会议'],
-    category: 'work',
-    date: '9月17日',
-  },
-  {
-    id: 7,
-    title: '本周工作计划',
-    excerpt: '完成笔记模块联调、编写知识图谱接口文档、修复检索排序 bug、周会同步进度……',
-    tags: ['计划', '待办'],
-    category: 'work',
-    date: '9月16日',
-  },
-  {
-    id: 8,
-    title: '季度复盘会议纪要',
-    excerpt: '知识库检索准确率提升明显，前后端协作流程顺畅；需求变更频繁，需加强评审……',
-    tags: ['复盘', '会议纪要'],
-    category: 'work',
-    date: '9月15日',
-  },
-  {
-    id: 9,
-    title: '读书笔记：《深度工作》',
-    excerpt:
-      '深度工作是指在无干扰状态下专注进行职业活动，使认知能力达到极限，能创造新价值且难以复制……',
-    tags: ['读书', '效率'],
-    category: 'other',
-    date: '9月14日',
+/** 搜索结果按分类在前端过滤，普通列表由后端过滤 */
+const displayedNotes = computed(() => {
+  if (keyword.value.trim() && searchResults.value) {
+    if (!activeCategory.value) return searchResults.value
+    return searchResults.value.filter((note) => (note.category ?? '') === activeCategory.value)
   }
-]
-
-/** 按分类与关键词过滤后的笔记 */
-const filteredNotes = computed(() => {
-  const kw = keyword.value.trim().toLowerCase()
-  return notes.filter((note) => {
-    if (activeCategory.value && note.category !== activeCategory.value) return false
-    if (!kw) return true
-    return (
-      note.title.toLowerCase().includes(kw) ||
-      note.excerpt.toLowerCase().includes(kw) ||
-      note.tags.some((tag) => tag.toLowerCase().includes(kw))
-    )
-  })
+  return notes.value
 })
+
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
+
+/** 置顶笔记排在前面，其余保持原顺序 */
+function sortPinned(list: Note[]) {
+  return [...list].sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned))
+}
+
+async function loadStats() {
+  try {
+    stats.value = await notesApi.stats()
+  } catch {
+    // 统计失败不影响列表
+  }
+}
+
+/** 刷新当前视图：搜索态刷新搜索结果，普通态刷新列表 */
+async function refreshCurrent() {
+  if (keyword.value.trim()) await runSearch()
+  else await loadNotes()
+}
+
+async function loadNotes() {
+  loading.value = true
+  try {
+    const data = await notesApi.list({
+      page: page.value,
+      page_size: PAGE_SIZE,
+      category: activeCategory.value || undefined,
+    })
+    notes.value = sortPinned(data.notes ?? [])
+    total.value = data.total ?? 0
+    const pages = Math.max(1, Math.ceil(total.value / PAGE_SIZE))
+    if (page.value > pages) {
+      page.value = pages
+      await loadNotes()
+    }
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : t('note.loadFailed'))
+  } finally {
+    loading.value = false
+  }
+}
+
+async function runSearch() {
+  const q = keyword.value.trim()
+  if (!q) {
+    searchResults.value = null
+    page.value = 1
+    await loadNotes()
+    return
+  }
+  loading.value = true
+  try {
+    searchResults.value = sortPinned(await notesApi.search(q))
+  } catch (err) {
+    searchResults.value = []
+    showToast(err instanceof Error ? err.message : t('note.searchFailed'))
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(keyword, () => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    void runSearch()
+  }, 350)
+})
+
+watch(activeCategory, () => {
+  if (keyword.value.trim()) return
+  page.value = 1
+  void loadNotes()
+})
+
+onMounted(() => {
+  void Promise.all([loadNotes(), loadStats()])
+})
+
+function changePage(next: number) {
+  if (next < 1 || next > totalPages.value) return
+  page.value = next
+  void loadNotes()
+}
+
+/** 笔记摘要：去掉 Markdown 符号并截断 */
+function excerpt(content: string) {
+  const text = (content || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[#>*`_\-[\]()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return text.length > 120 ? `${text.slice(0, 120)}...` : text
+}
+
+function formatDate(value: string | null) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+async function createNote() {
+  await router.push({ name: 'note-template-picker' })
+}
+
+function openNote(id: string) {
+  suppressHoverId.value = id
+  hoveredId.value = null
+  router.push({ name: 'note', params: { id } })
+}
+
+function onNoteEnter(id: string) {
+  if (suppressHoverId.value === id) return
+  hoveredId.value = id
+}
+
+function onNoteLeave(id: string) {
+  if (hoveredId.value === id) hoveredId.value = null
+  if (suppressHoverId.value === id) suppressHoverId.value = null
+}
+
+async function togglePin(note: Note) {
+  try {
+    const updated = await notesApi.togglePin(note.id)
+    if (updated) {
+      const target = notes.value.find((item) => item.id === note.id)
+      if (target) target.is_pinned = updated.is_pinned
+      const searched = searchResults.value?.find((item) => item.id === note.id)
+      if (searched) searched.is_pinned = updated.is_pinned
+      notes.value = sortPinned(notes.value)
+      if (searchResults.value) searchResults.value = sortPinned(searchResults.value)
+    } else {
+      await loadNotes()
+    }
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : t('note.pinFailed'))
+  }
+}
+
+async function confirmDelete() {
+  const target = deleteTarget.value
+  if (!target || deleting.value) return
+  deleting.value = true
+  try {
+    await notesApi.remove(target.id)
+    deleteTarget.value = null
+    showToast(t('note.deleteSuccess'), 'success')
+    await Promise.all([refreshCurrent(), loadStats()])
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : t('note.deleteFailed'))
+  } finally {
+    deleting.value = false
+  }
+}
+
+function createCategory(category: string) {
+  if (extraCategories.value.includes(category)) return
+  extraCategories.value = [...extraCategories.value, category]
+  persistCategories()
+  showToast(t('note.categoryCreated'), 'success')
+}
+
+function reorderCategories(keys: string[]) {
+  categoryOrder.value = keys
+  persistCategories()
+}
+
+async function deleteCategory(category: string) {
+  try {
+    await notesApi.deleteCategory(category)
+    extraCategories.value = extraCategories.value.filter((item) => item !== category)
+    persistCategories()
+    showToast(t('note.categoryDeleted'), 'success')
+    if (activeCategory.value === category) activeCategory.value = ''
+    await Promise.all([refreshCurrent(), loadStats()])
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : t('note.categoryDeleteFailed'))
+  }
+}
 </script>
 
 <template>
   <div class="notes">
-    <!-- 顶部：标题 + 新建笔记按钮 -->
     <div class="notes-head">
       <h1>{{ t('note.title') }}</h1>
-      <button type="button" class="new-note">
+      <button type="button" class="new-note" @click="createNote">
         <img :src="iconAdd" alt="" />
         {{ t('note.newNote') }}
       </button>
     </div>
 
-    <!-- 搜索框 + 管理分类按钮 -->
     <div class="toolbar">
       <div class="search">
         <img class="search-icon" :src="iconSearch" alt="" />
@@ -154,44 +314,132 @@ const filteredNotes = computed(() => {
       </button>
     </div>
 
-    <!-- 分类选项 -->
     <div class="cats">
       <button
         v-for="cat in categories"
-        :key="cat.value"
+        :key="cat.key || '__all__'"
         type="button"
         class="cat"
-        :class="{ active: activeCategory === cat.value }"
-        @click="activeCategory = cat.value"
+        :class="{ active: activeCategory === cat.key }"
+        @click="activeCategory = cat.key"
       >
         {{ cat.label }}
+        <span class="cat-count">{{ cat.count }}</span>
       </button>
     </div>
 
-    <!-- 笔记列表 -->
-    <div v-if="filteredNotes.length" class="note-list">
-      <div v-for="note in filteredNotes" :key="note.id" class="note-item">
-        <div class="note-top">
-          <h3 class="note-title">{{ note.title }}</h3>
-          <span class="note-date">{{ note.date }}</span>
+    <div v-if="loading" class="note-list">
+      <div v-for="i in 3" :key="i" class="note-skeleton"></div>
+    </div>
+
+    <div v-else-if="displayedNotes.length" class="note-list">
+      <div
+        v-for="note in displayedNotes"
+        :key="note.id"
+        class="note-item"
+        :class="{ hovered: hoveredId === note.id }"
+        @mouseenter="onNoteEnter(note.id)"
+        @mouseleave="onNoteLeave(note.id)"
+      >
+        <div class="note-body" @click="openNote(note.id)">
+          <div class="note-top">
+            <h3 class="note-title">
+              <span v-if="note.is_pinned" class="pin-mark" :title="t('note.pinned')">★</span>
+              {{ note.title || t('note.untitled') }}
+            </h3>
+            <span class="note-date">{{ formatDate(note.updated_at) }}</span>
+          </div>
+          <p class="note-excerpt">{{ excerpt(note.content) || t('note.noContent') }}</p>
+          <div class="note-meta">
+            <span v-for="tag in note.tags ?? []" :key="tag" class="tag">{{ tag }}</span>
+            <span class="note-cat">
+              <img :src="iconFolder" alt="" />
+              {{ categoryLabel(note.category ?? '') }}
+            </span>
+          </div>
         </div>
-        <p class="note-excerpt">{{ note.excerpt }}</p>
-        <div class="note-meta">
-          <span v-for="tag in note.tags" :key="tag" class="tag">{{ tag }}</span>
-          <span class="note-cat">
-            <img :src="iconFolder" alt="" />
-            {{ t(`note.categories.${note.category}`) }}
-          </span>
+        <div class="note-actions" @click.stop>
+          <button
+            type="button"
+            class="icon-btn"
+            :class="{ active: note.is_pinned }"
+            :title="note.is_pinned ? t('note.unpin') : t('note.pin')"
+            @click="togglePin(note)"
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              :fill="note.is_pinned ? 'currentColor' : 'none'"
+              aria-hidden="true"
+            >
+              <path
+                d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="icon-btn danger"
+            :title="t('note.delete')"
+            @click="deleteTarget = note"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6m3 4v6m4-6v6"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
         </div>
       </div>
     </div>
 
-    <!-- 空状态 -->
-    <div v-else class="empty">{{ t('note.empty') }}</div>
-  </div>
+    <div v-else class="empty">
+      <p>{{ keyword ? t('note.empty') : t('note.emptyAll') }}</p>
+      <button v-if="!keyword" type="button" class="new-note" @click="createNote">
+        {{ t('note.newNote') }}
+      </button>
+    </div>
 
-  <!-- 分类管理弹窗 -->
-  <CategoryManageDialog v-model:open="showCategoryManager" />
+    <div v-if="!keyword.trim() && totalPages > 1" class="pager">
+      <button type="button" :disabled="page <= 1" @click="changePage(page - 1)">
+        {{ t('note.prevPage') }}
+      </button>
+      <span>{{ page }} / {{ totalPages }}</span>
+      <button type="button" :disabled="page >= totalPages" @click="changePage(page + 1)">
+        {{ t('note.nextPage') }}
+      </button>
+    </div>
+
+    <CategoryManageDialog
+      v-model:open="showCategoryManager"
+      :categories="categoryItems"
+      @create="createCategory"
+      @reorder="reorderCategories"
+      @delete="deleteCategory"
+    />
+
+    <ConfirmDialog
+      :open="!!deleteTarget"
+      :title="t('note.deleteTitle')"
+      :message="t('note.deleteConfirm')"
+      :confirm-text="t('note.delete')"
+      :cancel-text="t('note.cancel')"
+      danger
+      @update:open="deleteTarget = null"
+      @confirm="confirmDelete"
+    />
+
+    <ToastMessage :message="toast.message" :type="toast.type" />
+  </div>
 </template>
 
 <style scoped lang="scss">
@@ -201,7 +449,6 @@ const filteredNotes = computed(() => {
   margin-left: 280px;
   margin-top: 32px;
 
-  /* 顶部标题栏 */
   .notes-head {
     display: flex;
     align-items: center;
@@ -215,115 +462,88 @@ const filteredNotes = computed(() => {
       color: var(--text-primary);
       margin: 0;
     }
+  }
 
-    .new-note {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      flex-shrink: 0;
-      border: none;
-      border-radius: 8px;
-      background-color: var(--accent);
-      color: var(--text-on-accent);
-      font-family: Noto Sans SC;
-      font-size: 14px;
-      line-height: 20px;
-      padding: 8px 16px;
-      cursor: pointer;
-      transition: background-color 0.2s;
+  .new-note,
+  .manage-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: none;
+    border-radius: 10px;
+    padding: 9px 16px;
+    font-family: 'Noto Sans SC';
+    font-size: 14px;
+    cursor: pointer;
+    transition: background-color 0.2s;
 
-      img {
-        width: 14px;
-        height: 14px;
-        filter: var(--icon-inverse);
-      }
-
-      &:hover {
-        background-color: var(--accent-strong);
-      }
+    img {
+      width: 16px;
+      height: 16px;
     }
   }
 
-  /* 搜索 + 管理分类 */
+  .new-note {
+    background-color: var(--accent);
+    color: var(--text-on-accent);
+
+    img {
+      filter: brightness(0) invert(1);
+    }
+
+    &:hover {
+      background-color: var(--accent-strong);
+    }
+  }
   .toolbar {
     display: flex;
     align-items: center;
     gap: 12px;
     margin-top: 20px;
+  }
 
-    .search {
-      position: relative;
-      flex: 1;
-      min-width: 0;
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    padding: 11px 16px;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background-color: var(--bg-card);
 
-      .search-icon {
-        position: absolute;
-        top: 50%;
-        left: 12px;
-        width: 16px;
-        height: 16px;
-        transform: translateY(-50%);
-        filter: var(--icon-secondary);
-        pointer-events: none;
-      }
-
-      input {
-        width: 100%;
-        box-sizing: border-box;
-        padding: 9px 12px 9px 36px;
-        border: 1px solid var(--border-color);
-        border-radius: 8px;
-        background-color: var(--bg-card);
-        color: var(--text-primary);
-        font-family: Noto Sans SC;
-        font-size: 14px;
-        line-height: 20px;
-        outline: none;
-        transition: border-color 0.2s;
-
-        &::placeholder {
-          color: var(--text-placeholder);
-        }
-
-        &:focus {
-          border-color: var(--accent-bright);
-        }
-      }
+    .search-icon {
+      width: 16px;
+      height: 16px;
+      opacity: 0.6;
     }
 
-    .manage-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      flex-shrink: 0;
-      border: 1px solid var(--border-color);
-      border-radius: 8px;
-      background-color: transparent;
-      color: var(--text-secondary);
-      font-family: Noto Sans SC;
+    input {
+      flex: 1;
+      border: none;
+      outline: none;
+      background: transparent;
+      font-family: 'Noto Sans SC';
       font-size: 14px;
-      line-height: 20px;
-      padding: 8px 14px;
-      cursor: pointer;
-      transition:
-        background-color 0.2s,
-        border-color 0.2s,
-        color 0.2s;
+      color: var(--text-primary);
 
-      img {
-        width: 15px;
-        height: 15px;
-        filter: var(--icon-secondary);
-      }
-
-      &:hover {
-        color: var(--text-primary);
-        background-color: var(--bg-hover);
+      &::placeholder {
+        color: var(--text-muted);
       }
     }
   }
 
-  /* 分类选项 */
+  .manage-btn {
+    border: 1px solid var(--border-color);
+    background-color: transparent;
+    color: var(--text-secondary);
+
+    &:hover {
+      color: var(--text-primary);
+      background-color: var(--bg-hover);
+    }
+  }
+
   .cats {
     display: flex;
     flex-wrap: wrap;
@@ -331,31 +551,38 @@ const filteredNotes = computed(() => {
     margin-top: 16px;
 
     .cat {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
       border: none;
       border-radius: 8px;
       background-color: var(--bg-soft);
-      color: var(--text-secondary);
-      font-family: Noto Sans SC;
+      font-family: 'Noto Sans SC';
       font-size: 13px;
-      line-height: 18px;
-      padding: 6px 12px;
+      color: var(--text-secondary);
       cursor: pointer;
       transition:
-        background-color 0.2s,
-        color 0.2s;
+        color 0.2s,
+        background-color 0.2s;
 
       &:hover {
+        color: var(--text-primary);
         background-color: var(--bg-hover);
       }
 
       &.active {
-        background-color: var(--accent-soft);
         color: var(--accent);
+        background-color: var(--accent-soft);
       }
+    }
+
+    .cat-count {
+      font-size: 11px;
+      color: var(--text-muted);
     }
   }
 
-  /* 笔记列表 */
   .note-list {
     display: flex;
     flex-direction: column;
@@ -363,104 +590,196 @@ const filteredNotes = computed(() => {
     margin-top: 20px;
   }
 
+  .note-skeleton {
+    height: 96px;
+    border-radius: 12px;
+    background-color: var(--bg-hover);
+    animation: note-pulse 1.4s ease-in-out infinite;
+  }
+
   .note-item {
-    padding: 16px 20px;
+    display: flex;
+    gap: 12px;
+    padding: 20px 22px;
     border: 1px solid var(--border-color);
     border-radius: 12px;
     background-color: var(--bg-card);
-    cursor: pointer;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
     transition:
-      border-color 0.2s,
-      box-shadow 0.2s;
+      background-color 0.2s,
+      border-color 0.2s;
 
-    &:hover {
-      border-color: var(--accent-bright);
-      box-shadow: 0 2px 8px rgb(0 0 0 / 4%);
+    &.hovered {
+      border-color: var(--accent);
+    }
+
+    .note-body {
+      flex: 1;
+      min-width: 0;
+      cursor: pointer;
     }
 
     .note-top {
       display: flex;
-      align-items: flex-start;
+      align-items: baseline;
       justify-content: space-between;
       gap: 12px;
     }
 
     .note-title {
-      min-width: 0;
-      font-family: Noto Sans SC;
-      font-size: 15px;
-      font-weight: 500;
-      line-height: 22px;
-      color: var(--text-primary);
       margin: 0;
+      font-family: 'Noto Sans SC';
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-primary);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
 
+    .pin-mark {
+      color: var(--accent);
+      margin-right: 4px;
+    }
+
     .note-date {
       flex-shrink: 0;
-      font-family: Noto Sans SC;
+      font-family: 'Noto Sans SC';
       font-size: 12px;
-      line-height: 22px;
       color: var(--text-muted);
     }
 
     .note-excerpt {
-      margin: 6px 0 10px;
-      font-family: Noto Sans SC;
+      margin: 8px 0 12px;
+      font-family: 'Noto Sans SC';
       font-size: 13px;
-      line-height: 20px;
+      line-height: 22px;
       color: var(--text-secondary);
       display: -webkit-box;
       -webkit-line-clamp: 2;
-      line-clamp: 2;
       -webkit-box-orient: vertical;
       overflow: hidden;
     }
 
     .note-meta {
       display: flex;
-      align-items: center;
       flex-wrap: wrap;
+      align-items: center;
       gap: 8px;
+    }
 
-      .tag {
-        border-radius: 6px;
-        background-color: var(--bg-soft);
-        color: var(--text-secondary);
-        font-family: Noto Sans SC;
-        font-size: 12px;
-        line-height: 16px;
-        padding: 3px 8px;
+    .tag {
+      padding: 3px 10px;
+      border-radius: 6px;
+      background-color: var(--accent-soft);
+      font-family: 'Noto Sans SC';
+      font-size: 12px;
+      color: var(--accent);
+    }
+
+    .note-cat {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: 'Noto Sans SC';
+      font-size: 12px;
+      color: var(--text-muted);
+
+      img {
+        width: 13px;
+        height: 13px;
+        opacity: 0.7;
       }
+    }
 
-      .note-cat {
+    .note-actions {
+      display: flex;
+      align-items: flex-start;
+      gap: 4px;
+
+      .icon-btn {
         display: inline-flex;
         align-items: center;
-        gap: 4px;
-        font-family: Noto Sans SC;
-        font-size: 12px;
-        line-height: 16px;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        border: none;
+        border-radius: 6px;
+        background: transparent;
         color: var(--text-muted);
+        cursor: pointer;
 
-        img {
-          width: 12px;
-          height: 12px;
-          filter: var(--icon-secondary);
+        &.active {
+          color: var(--accent);
+        }
+
+        &:hover {
+          color: var(--accent);
+          background-color: var(--bg-hover-strong);
+        }
+
+        &.danger:hover {
+          color: var(--danger);
         }
       }
     }
   }
 
-  /* 空状态 */
   .empty {
-    margin-top: 20px;
-    padding: 48px 20px;
+    padding: 64px 0;
     text-align: center;
-    font-family: Noto Sans SC;
+    font-family: 'Noto Sans SC';
     font-size: 14px;
     color: var(--text-muted);
+
+    p {
+      margin: 0 0 16px;
+    }
+  }
+
+  .pager {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin-top: 20px;
+
+    button {
+      padding: 6px 14px;
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      background-color: transparent;
+      font-family: 'Noto Sans SC';
+      font-size: 13px;
+      color: var(--text-secondary);
+      cursor: pointer;
+
+      &:hover:not(:disabled) {
+        color: var(--text-primary);
+        background-color: var(--bg-hover);
+      }
+
+      &:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+    }
+
+    span {
+      font-family: 'Noto Sans SC';
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+  }
+}
+
+@keyframes note-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
   }
 }
 </style>

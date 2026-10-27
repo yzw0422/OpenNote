@@ -21,6 +21,11 @@ const router = createRouter({
       meta: { requiresAuth: true },
       children: [
         { path: 'notes', name: 'notes', component: () => import('@/views/NoteList.vue') },
+        {
+          path: 'notes/new',
+          name: 'note-template-picker',
+          component: () => import('@/views/NoteTemplatePicker.vue'),
+        },
         { path: 'notes/:id', name: 'note', component: () => import('@/views/NoteEditor.vue') },
         { path: 'chat', name: 'chat', component: () => import('@/views/AIchat.vue') },
         { path: 'sessions', name: 'sessions', component: () => import('@/views/Session.vue') },
