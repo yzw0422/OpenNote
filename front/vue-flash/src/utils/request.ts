@@ -1,5 +1,6 @@
 import axios from 'axios'
 import type { AxiosRequestConfig } from 'axios'
+import { MOCK_AUTH_ENABLED } from '@/mocks/auth'
 
 export const JWT_KEY = 'jwt_token'
 
@@ -27,6 +28,13 @@ function getTokenExpireAt(token: string): number | null {
 
 export function isTokenValid(token: string | null = localStorage.getItem(JWT_KEY)): boolean {
   if (!token) return false
+
+  // 关闭登录 mock 后，浏览器里遗留的伪 token 不能再当成有效登录态
+  if (!MOCK_AUTH_ENABLED && token.endsWith('.mock-signature')) {
+    localStorage.removeItem(JWT_KEY)
+    return false
+  }
+
   const expireAt = getTokenExpireAt(token)
   return expireAt === null || expireAt > Date.now()
 }

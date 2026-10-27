@@ -1,5 +1,7 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
+import { chatApi } from '@/api/chat'
+import type { ChatSessionSummary } from '@/types'
 
 /** 单条对话消息 */
 export interface ChatMessage {
@@ -7,91 +9,132 @@ export interface ChatMessage {
   content: string
 }
 
-/** 一次会话：包含标题、时间与全部消息 */
-export interface ChatSession {
-  id: string
-  title: string
-  createdAt: number
-  updatedAt: number
-  messages: ChatMessage[]
-}
-
-/** localStorage 中会话列表的键名 */
-export const CHAT_STORAGE_KEY = 'chat-sessions'
-
-/** 生成一个足够唯一的会话 id */
-function createId() {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
-}
-
-/** 读取本地存储的会话列表，数据损坏时返回空数组 */
-function loadSessions(): ChatSession[] {
-  const raw = localStorage.getItem(CHAT_STORAGE_KEY)
-  if (!raw) return []
-  try {
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
+/** 把后端 [[用户消息, 助手消息], ...] 展开成消息列表 */
+function historyToMessages(history: [string, string][]): ChatMessage[] {
+  return history.flatMap(([user, assistant]) => [
+    { role: 'user' as const, content: user },
+    { role: 'assistant' as const, content: assistant },
+  ])
 }
 
 export const useChatStore = defineStore('chat', () => {
-  /** 全部会话，最新的排在前面 */
-  const sessions = ref<ChatSession[]>(loadSessions())
+  /** 当前用户的会话列表（后端返回，已按更新时间倒序） */
+  const sessions = ref<ChatSessionSummary[]>([])
   /** 当前打开的会话 id，为空表示处于欢迎态 */
   const activeId = ref<string | null>(null)
+  /** 当前会话的消息 */
+  const messages = ref<ChatMessage[]>([])
+  /** 会话列表加载状态 */
+  const sessionsLoading = ref(false)
+  /** 会话历史加载状态 */
+  const historyLoading = ref(false)
+  /** 最近一次错误文案 */
+  const error = ref('')
 
-  /** 把会话列表写回本地存储 */
-  function persist() {
-    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(sessions.value))
+  function sortSessions() {
+    sessions.value = [...sessions.value].sort((a, b) =>
+      (b.updated_at ?? '').localeCompare(a.updated_at ?? ''),
+    )
   }
 
-  /** 根据 id 取会话 */
   function getSession(id: string) {
     return sessions.value.find((session) => session.id === id)
   }
 
-  /** 新建空会话并设为当前会话 */
-  function createSession(): ChatSession {
-    const session: ChatSession = {
-      id: createId(),
-      title: '',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      messages: [],
+  /** 拉取当前用户会话列表 */
+  async function loadSessions(): Promise<void> {
+    sessionsLoading.value = true
+    error.value = ''
+    try {
+      sessions.value = await chatApi.listSessions()
+      sortSessions()
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : '会话列表加载失败'
+    } finally {
+      sessionsLoading.value = false
     }
-    sessions.value.unshift(session)
-    activeId.value = session.id
-    persist()
-    return session
   }
 
-  /** 追加一条消息；首条用户消息作为会话标题 */
-  function appendMessage(id: string, message: ChatMessage) {
+  /** 显式创建一个空会话并设为当前会话 */
+  async function createSession(): Promise<string> {
+    const { session_id } = await chatApi.createSession()
+    activeId.value = session_id
+    messages.value = []
+    await loadSessions()
+    return session_id
+  }
+
+  /** 打开会话并拉取历史；失败时回到欢迎态 */
+  async function openSession(id: string): Promise<boolean> {
+    activeId.value = id
+    messages.value = []
+    historyLoading.value = true
+    error.value = ''
+    try {
+      const detail = await chatApi.getSession(id)
+      if (activeId.value !== id) return true
+      messages.value = historyToMessages(detail.history)
+      return true
+    } catch (err) {
+      if (activeId.value === id) {
+        activeId.value = null
+        messages.value = []
+        error.value = err instanceof Error ? err.message : '会话历史加载失败'
+      }
+      return false
+    } finally {
+      if (activeId.value === id) historyLoading.value = false
+    }
+  }
+
+  /** 回到欢迎态，下一条消息会创建新会话 */
+  function startNewSession() {
+    activeId.value = null
+    messages.value = []
+    historyLoading.value = false
+    error.value = ''
+  }
+
+  function appendMessage(message: ChatMessage) {
+    messages.value.push(message)
+  }
+
+  /** 更新最后一条助手消息（流式输出时使用） */
+  function updateLastMessage(content: string) {
+    const last = messages.value[messages.value.length - 1]
+    if (last?.role === 'assistant') last.content = content
+  }
+
+  /** 本地更新会话标题/时间，避免每次流式结束都强制刷新列表 */
+  function touchSession(id: string, patch: Partial<ChatSessionSummary> = {}) {
     const session = getSession(id)
     if (!session) return
-    session.messages.push(message)
-    session.updatedAt = Date.now()
-    if (!session.title && message.role === 'user') {
-      session.title = message.content.slice(0, 20)
-    }
-    persist()
+    Object.assign(session, patch)
+    sortSessions()
   }
 
-  /** 删除会话；若删除的是当前会话则回到欢迎态 */
-  function removeSession(id: string) {
+  /** 删除会话并同步当前页面状态 */
+  async function removeSession(id: string): Promise<void> {
+    await chatApi.deleteSession(id)
     sessions.value = sessions.value.filter((session) => session.id !== id)
-    if (activeId.value === id) activeId.value = null
-    persist()
+    if (activeId.value === id) startNewSession()
   }
 
-  /** 清空全部会话 */
-  function clearSessions() {
-    sessions.value = []
-    activeId.value = null
-    persist()
+  return {
+    sessions,
+    activeId,
+    messages,
+    sessionsLoading,
+    historyLoading,
+    error,
+    getSession,
+    loadSessions,
+    createSession,
+    openSession,
+    startNewSession,
+    appendMessage,
+    updateLastMessage,
+    touchSession,
+    removeSession,
   }
-
-  return { sessions, activeId, getSession, createSession, appendMessage, removeSession, clearSessions }
 })

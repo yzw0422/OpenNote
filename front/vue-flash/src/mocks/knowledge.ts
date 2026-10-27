@@ -6,6 +6,8 @@ import type {
   KnowledgeDocument,
   KnowledgeDocumentDetail,
   KnowledgeListData,
+  KnowledgeMd5ListData,
+  KnowledgeMd5Record,
   KnowledgeSSEMessage,
 } from '@/types'
 
@@ -198,6 +200,48 @@ export function mockKnowledgeDelete(filename: string): null {
 
 export function mockKnowledgeCleanAll(): null {
   docStore.clear()
+  return null
+}
+
+/** Mock 图片：允许直接使用 data URL 或本地 URL，返回 Blob 供页面生成 blob URL */
+export async function mockKnowledgeImage(url: string): Promise<Blob> {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`Image load failed: ${response.status}`)
+  return response.blob()
+}
+
+function toMd5Record(detail: KnowledgeDocumentDetail): KnowledgeMd5Record {
+  return {
+    filename: detail.filename,
+    md5: detail.md5,
+    original_filename: detail.filename,
+    upload_time: detail.created_at ?? null,
+  }
+}
+
+export function mockKnowledgeMd5List(): KnowledgeMd5ListData {
+  const records = [...docStore.values()]
+    .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+    .map(toMd5Record)
+  return { records, total_count: records.length }
+}
+
+export function mockKnowledgeMd5Detail(md5: string): KnowledgeMd5Record | null {
+  const detail = [...docStore.values()].find((doc) => doc.md5 === md5)
+  return detail ? toMd5Record(detail) : null
+}
+
+export function mockKnowledgeDeleteMd5(md5: string, deleteDocuments: boolean): null {
+  if (deleteDocuments) {
+    for (const [filename, doc] of docStore.entries()) {
+      if (doc.md5 === md5) docStore.delete(filename)
+    }
+  }
+  return null
+}
+
+export function mockKnowledgeClearMd5(deleteDocuments: boolean): null {
+  if (deleteDocuments) docStore.clear()
   return null
 }
 
