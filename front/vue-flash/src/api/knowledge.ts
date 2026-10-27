@@ -13,6 +13,11 @@ import {
   mockKnowledgeDetail,
   mockKnowledgeDelete,
   mockKnowledgeCleanAll,
+  mockKnowledgeImage,
+  mockKnowledgeMd5List,
+  mockKnowledgeMd5Detail,
+  mockKnowledgeDeleteMd5,
+  mockKnowledgeClearMd5,
 } from '@/mocks/knowledge'
 
 interface RawKnowledgeChunk extends Omit<KnowledgeChunk, 'content' | 'page' | 'images'> {
@@ -66,6 +71,7 @@ export const knowledgeApi = {
   },
 
   image: (url: string): Promise<Blob> => {
+    if (MOCK_KNOWLEDGE_ENABLED) return mockKnowledgeImage(url)
     return request.get<Blob>(url, { responseType: 'blob' })
   },
 
@@ -82,20 +88,25 @@ export const knowledgeApi = {
   },
 
   md5List: (): Promise<KnowledgeMd5ListData> => {
+    if (MOCK_KNOWLEDGE_ENABLED) return Promise.resolve(mockKnowledgeMd5List())
     return request.get<KnowledgeMd5ListData>(endpoints.knowledgeMd5List)
   },
 
-  md5Detail: (md5: string): Promise<KnowledgeMd5Record> => {
+  md5Detail: (md5: string): Promise<KnowledgeMd5Record | null> => {
+    if (MOCK_KNOWLEDGE_ENABLED) return Promise.resolve(mockKnowledgeMd5Detail(md5))
     return request.get<KnowledgeMd5Record>(endpoints.knowledgeMd5Detail(md5))
   },
 
   deleteMd5: (md5: string, deleteDocuments = true): Promise<null> => {
+    if (MOCK_KNOWLEDGE_ENABLED)
+      return Promise.resolve(mockKnowledgeDeleteMd5(md5, deleteDocuments))
     return request.post<null>(endpoints.knowledgeMd5Delete(md5), null, {
       params: { delete_documents: deleteDocuments },
     })
   },
 
   clearMd5: (deleteDocuments = true): Promise<null> => {
+    if (MOCK_KNOWLEDGE_ENABLED) return Promise.resolve(mockKnowledgeClearMd5(deleteDocuments))
     return request.post<null>(endpoints.knowledgeMd5Clear, null, {
       params: { delete_documents: deleteDocuments },
     })
