@@ -87,15 +87,16 @@ class NoteService:
         user_id=user_id,
             title=payload.title,
             content=payload.content,
-            tags=payload.tags,
-            category=payload.category,
+            tags=payload.tags or [],
+            category=payload.category or "",
+            is_pinned=False,
         )
         db.add(note)
         await db.commit()
         await db.refresh(note)
 
         # 若用户已提供 tags/category，跳过自动标签生成任务
-        user_provided_meta = payload.tags or not None or payload.category is not None
+        user_provided_meta = payload.tags is not None or payload.category is not None
         from app.graph.services.graph_service import maybe_schedule_extraction
         if not user_provided_meta:
             asyncio.create_task(
@@ -108,22 +109,22 @@ class NoteService:
         1. 更新 MySQL 中的 title/content/category/tags
         2. 如果 content 变更，删除旧向量并写入新向量
         """
-        stmt = select(Note).where(Note.id == note_id)
+        stmt = select(Note).where((Note.id == note_id) & (Note.user_id == user_id))
         result = await db.execute(stmt)
         note= result.scalar_one_or_none()
         if not note:
             return None
-        content_change = payload.content is not None
+        content_change = payload.content is not None and payload.content != note.content
 
-        if payload.title:
+        if payload.title is not None:
             note.title = payload.title
-        if payload.content:
+        if payload.content is not None:
             note.content = payload.content
-        if payload.category:
+        if payload.category is not None:
             note.category = payload.category
-        if payload.tags:
+        if payload.tags is not None:
             note.tags = payload.tags
-        if payload.is_pinned:
+        if payload.is_pinned is not None:
             note.is_pinned = payload.is_pinned
 
         await db.commit()
@@ -133,7 +134,7 @@ class NoteService:
         if content_change:
             from app.graph.services.graph_service import maybe_schedule_extraction
             asyncio.create_task(
-                maybe_schedule_extraction(note_id,user_id,payload.title,payload.content)
+                maybe_schedule_extraction(note_id,user_id,note.title,note.content)
             )
 
         return self._doc_to_response(note)
@@ -144,7 +145,7 @@ class NoteService:
         1. 从 MySQL 删除笔记(review_records 通过 FK CASCADE 自动删除)
         2. 图谱联动清理（Neo4j Note 节点/Chunk/双链边/实体关联/抽取日志）
         """
-        stmt = select(Note).where(Note.id == note_id)
+        stmt = select(Note).where((Note.id == note_id) & (Note.user_id == user_id))
         result = await db.execute(stmt)
         note = result.scalar_one_or_none()
         if not note:
@@ -415,8 +416,22 @@ class NoteService:
                     yield f"data: {chunk.content}\n\n"
             yield "data: done\n\n"
         except Exception as e:
-            logger.error(f"写作辅助流失败: {e}")
-            yield f"data: [ERROR:str{e}]]\n\n"
+            logger.error(f"写作辅助失败: {e}")
+            yield f"data: [ERROR:{e}]\n\n"
+
+    async def autocomplete(self, context: str) -> dict:
+        """AI 内联补全：根据上文生成一小段续写文本"""
+        from app.core.background_init import init_manager
+        chat_model = init_manager.chat_model
+        prompt_template = load_prompt('autocomplete_prompt')
+        prompt = prompt_template.format(context=context)
+        try:
+            result = await chat_model.ainvoke([HumanMessage(content=prompt)])
+            content = result.content if isinstance(result.content, str) else str(result.content)
+            return {"completion": content.strip()}
+        except Exception as e:
+            logger.error(f"内联补全失败: {e}")
+            return {"completion": ""}
 
     async def get_category_stats(
             self,
@@ -431,15 +446,14 @@ class NoteService:
                 .where(Note.user_id == user_id)).group_by(Note.category)
         result = await db.execute(stmt)
 
-        categories = [{"category":cat,"count":count} for cat,count in result]
-
-        uncategorized_count_stmt =  select(func.count(Note.id)).select_from(Note).where(
-            Note.id.is_(None),
-            Note.user_id == user_id
+        categories = [
+            {"category": cat or "", "count": count}
+            for cat, count in result
+        ]
+        uncategorized_count = next(
+            (item["count"] for item in categories if item["category"] == ""),
+            0,
         )
-
-        uncategorized_count = await db.execute(uncategorized_count_stmt)
-        uncategorized_count = uncategorized_count.scalars().first() or 0
 
         total_stmt = select(func.count(Note.id)).select_from(Note).where(
             Note.user_id == user_id
@@ -448,9 +462,9 @@ class NoteService:
         total_count = total_count.scalars().first() or 0
 
         return {
-            "total":total_count,
-            "categories":uncategorized_count,
-            "uncategorized":uncategorized_count,
+            "total": total_count,
+            "categories": categories,
+            "uncategorized": uncategorized_count,
         }
 
     async def delete_category(self,db:AsyncSession,user_id:str,category:str):
