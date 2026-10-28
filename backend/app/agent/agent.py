@@ -320,12 +320,14 @@ async def read_pending_interrupt(run_id:str)->dict|None:
         payload = _extract_interrupted_payload(value)
         if payload is not None:
             break
-        messages =(tup.checkpoint.get("channel_values") or {}).get("messages",[])
-        return {
-            "run_id":run_id,
-            "payload":payload,
-            "query":await _last_human_query(messages)
-        }
+    if payload is None:
+        return None
+    messages =(tup.checkpoint.get("channel_values") or {}).get("messages",[])
+    return {
+        "run_id":run_id,
+        "payload":payload,
+        "query":await _last_human_query(messages)
+    }
 def _write_have_interrupt(pending_writes):
     """pending_writes 里是否有中断负载"""
     for entry in (pending_writes or []):

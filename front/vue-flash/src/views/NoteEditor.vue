@@ -1,12 +1,13 @@
 <!-- 笔记编辑页：标题/分类/标签、Markdown 编辑、保存、导出与 AI 辅助 -->
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { notesApi } from '@/api/notes'
 import { noteTemplatesApi } from '@/api/noteTemplates'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import NoteTemplates from '@/components/notes/NoteTemplates.vue'
+import RichTextEditor from '@/components/notes/RichTextEditor.vue'
 import ToastMessage from '@/components/ToastMessage.vue'
 import {
   CATEGORY_ORDER_KEY,
@@ -32,11 +33,10 @@ const tagsInput = ref('')
 const loading = ref(true)
 const saving = ref(false)
 const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
-const preview = ref(false)
 const deleteOpen = ref(false)
 const showSaveTemplate = ref(false)
 const activePanel = ref<'outline' | 'related' | null>(null)
-const contentRef = ref<HTMLTextAreaElement | null>(null)
+const richEditorRef = ref<InstanceType<typeof RichTextEditor> | null>(null)
 const related = ref<RelatedNote[]>([])
 const relatedLoading = ref(false)
 /** 当前已有分类：预设 + 统计接口中的自定义分类 + 本地新建分类 */
@@ -326,20 +326,13 @@ async function downloadMarkdown() {
   }
 }
 
-async function autocomplete() {
-  if (!content.value.trim()) {
-    showToast(t('note.emptyContent'))
-    return
-  }
+/** 富文本停顿后自动请求补全，返回 null 表示不展示幽灵文本 */
+async function requestAutocomplete(context: string): Promise<string | null> {
   try {
-    const data = await notesApi.autocomplete(content.value.slice(-1000))
-    if (!data.completion) {
-      showToast(t('note.noCompletion'))
-      return
-    }
-    content.value = `${content.value.trimEnd()}\n${data.completion}`
-  } catch (err) {
-    showToast(err instanceof Error ? err.message : t('note.autocompleteFailed'))
+    const data = await notesApi.autocomplete(context)
+    return data.completion || null
+  } catch {
+    return null
   }
 }
 
@@ -365,17 +358,9 @@ function togglePanel(panel: 'outline' | 'related') {
   activePanel.value = activePanel.value === panel ? null : panel
 }
 
-/** 点击大纲跳到对应位置，并切回编辑模式 */
-async function jumpToHeading(offset: number) {
-  preview.value = false
-  await nextTick()
-  const textarea = contentRef.value
-  if (!textarea) return
-  textarea.focus()
-  textarea.setSelectionRange(offset, offset)
-  const lineHeight = 24
-  const line = content.value.slice(0, offset).split('\n').length
-  textarea.scrollTop = Math.max(0, (line - 3) * lineHeight)
+/** 点击大纲跳到对应标题：由富文本组件按标题序号定位 */
+function jumpToHeading(index: number) {
+  richEditorRef.value?.scrollToHeadingIndex(index)
 }
 
 function goBack() {
@@ -538,27 +523,13 @@ function goBack() {
         </div>
       </div>
 
-      <div class="toolbar">
-        <button type="button" class="tool-btn" :class="{ active: !preview }" @click="preview = false">
-          {{ t('note.editMode') }}
-        </button>
-        <button type="button" class="tool-btn" :class="{ active: preview }" @click="preview = true">
-          {{ t('note.preview') }}
-        </button>
-        <span class="divider"></span>
-        <button type="button" class="tool-btn" @click="autocomplete">{{ t('note.autocomplete') }}</button>
-        <span class="divider"></span>
-        <span class="word-count">{{ t('note.wordCount', { n: wordCount }) }}</span>
-      </div>
-
-          <textarea
-            v-if="!preview"
-            ref="contentRef"
-            v-model="content"
-            class="content-input"
-            :placeholder="t('note.contentPlaceholder')"
-          ></textarea>
-          <pre v-else class="content-preview">{{ content || t('note.noContent') }}</pre>
+      <RichTextEditor
+        ref="richEditorRef"
+        v-model="content"
+        :placeholder="t('note.contentPlaceholder')"
+        :autocomplete="requestAutocomplete"
+        :counter="t('note.wordCount', { n: wordCount })"
+      />
         </div>
 
         <aside v-if="activePanel" class="side-panel">
@@ -573,12 +544,12 @@ function goBack() {
             <p v-if="!headings.length" class="side-empty">{{ t('note.outlineEmpty') }}</p>
             <template v-else>
               <button
-                v-for="heading in headings"
+                v-for="(heading, index) in headings"
                 :key="`${heading.offset}-${heading.text}`"
                 type="button"
                 class="outline-item"
                 :style="{ paddingLeft: `${(heading.level - 1) * 14 + 10}px` }"
-                @click="jumpToHeading(heading.offset)"
+                @click="jumpToHeading(index)"
               >
                 {{ heading.text }}
               </button>
@@ -664,7 +635,9 @@ function goBack() {
 }
 
 .editor-main {
-  flex: 1;
+  flex: 0 0 auto;
+  width: calc(100% - 320px);
+  max-width: calc(100% - 320px);
   min-width: 0;
   text-align: left;
 }
@@ -994,100 +967,6 @@ function goBack() {
       color: var(--text-secondary);
     }
   }
-}
-
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 6px;
-  margin-top: 16px;
-  padding: 8px 10px;
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  background-color: var(--bg-soft);
-
-  .tool-btn {
-    padding: 5px 10px;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: transparent;
-    font-family: 'Noto Sans SC';
-    font-size: 12px;
-    color: var(--text-secondary);
-    cursor: pointer;
-
-    &:hover:not(:disabled) {
-      color: var(--text-primary);
-      background-color: var(--bg-hover);
-    }
-
-    &.active {
-      border-color: var(--border-color);
-      background-color: var(--bg-card);
-      color: var(--text-primary);
-    }
-
-    &.danger {
-      color: var(--danger);
-    }
-
-    &:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-  }
-
-  .divider {
-    width: 1px;
-    height: 16px;
-    background-color: var(--border-color);
-    margin: 0 4px;
-  }
-
-  .word-count {
-    margin-left: auto;
-    font-family: 'Noto Sans SC';
-    font-size: 12px;
-    color: var(--text-muted);
-  }
-}
-
-.content-input,
-.content-preview {
-  width: 100%;
-  min-height: 420px;
-  box-sizing: border-box;
-  margin-top: 16px;
-  padding: 20px;
-  border: 1px solid var(--border-color);
-  border-radius: 12px;
-  background-color: var(--bg-card);
-  font-family: 'Noto Sans SC';
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--text-primary);
-}
-
-.content-input {
-  resize: vertical;
-  outline: none;
-
-  &:focus {
-    border-color: var(--accent);
-  }
-
-  &::placeholder {
-    color: var(--text-muted);
-  }
-}
-
-.content-preview {
-  margin: 16px 0 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow-y: auto;
 }
 
 .related-list {

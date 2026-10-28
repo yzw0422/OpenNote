@@ -108,6 +108,15 @@ export interface ChatSessionDetail {
   history: [string, string][]
 }
 
+/** 会话待审批中断信息 */
+export interface ChatPendingInfo {
+  run_id: string
+  payload?: Record<string, unknown>
+  query?: string
+  checkpoint_id?: string
+  active?: boolean
+}
+
 /** AI 流式事件 */
 export type ChatSSEEvent =
   | { type: 'thinking'; stage?: string; content?: string; details?: Record<string, unknown> }
