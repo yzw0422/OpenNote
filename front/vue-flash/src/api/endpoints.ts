@@ -44,4 +44,6 @@ export const endpoints = {
   chatSessionsMe: '/chat/sessions/me',
   chatSessionCreate: '/chat/session',
   chatSession: (id: string) => `/chat/session/${id}`,
+  chatSessionPending: (id: string) => `/chat/session/${id}/pending`,
+  chatSessionApproval: (id: string) => `/chat/session/${id}/approval`,
 } as const

@@ -1,12 +1,18 @@
 import request from '@/utils/request'
 import { JWT_KEY } from '@/utils/request'
 import { endpoints } from './endpoints'
-import type { ChatSessionDetail, ChatSessionSummary, ChatSSEEvent } from '@/types'
+import type {
+  ChatPendingInfo,
+  ChatSessionDetail,
+  ChatSessionSummary,
+  ChatSSEEvent,
+} from '@/types'
 import {
   MOCK_CHAT_ENABLED,
   mockChatCreateSession,
   mockChatDeleteSession,
   mockChatGetSession,
+  mockChatGetPending,
   mockChatListSessions,
   mockChatQueryStream,
   mockChatResumeStream,
@@ -135,6 +141,18 @@ export const chatApi = {
   deleteSession: (sessionId: string): Promise<null> => {
     if (MOCK_CHAT_ENABLED) return mockChatDeleteSession(sessionId)
     return request.delete<null>(endpoints.chatSession(sessionId))
+  },
+
+  /** 读取当前有效的待审批中断；无审批返回 null */
+  getPending: async (sessionId: string): Promise<ChatPendingInfo | null> => {
+    if (MOCK_CHAT_ENABLED) return mockChatGetPending(sessionId)
+    return request.get<ChatPendingInfo | null>(endpoints.chatSessionPending(sessionId))
+  },
+
+  /** 读取审批快照；无审批返回 null */
+  getApproval: async (sessionId: string): Promise<ChatPendingInfo | null> => {
+    if (MOCK_CHAT_ENABLED) return mockChatGetPending(sessionId)
+    return request.get<ChatPendingInfo | null>(endpoints.chatSessionApproval(sessionId))
   },
 
   /** Agent 流式问答 */
