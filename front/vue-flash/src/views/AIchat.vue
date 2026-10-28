@@ -96,6 +96,7 @@ watch(
     if (typeof id === 'string' && id) {
       const ok = await chatStore.openSession(id)
       if (!ok && route.query.id === id) router.replace({ query: {} })
+      else if (ok) await restorePendingInterrupt(id)
     } else {
       chatStore.startNewSession()
     }
@@ -104,6 +105,19 @@ watch(
 )
 
 onUnmounted(cancelStream)
+
+/** 刷新/切换会话后，从后端恢复仍在等待审批的中断卡片 */
+async function restorePendingInterrupt(sessionId: string) {
+  try {
+    const info = await chatApi.getPending(sessionId)
+    if (!info?.run_id || info.active === false) return
+    if (chatStore.activeId !== sessionId || route.query.id !== sessionId) return
+    interrupt.value = { run_id: info.run_id, payload: info.payload }
+    errorMessage.value = ''
+  } catch {
+    // 获取待审批信息失败时保持普通会话展示
+  }
+}
 
 /** 等待 DOM 更新后把列表滚到底部 */
 async function scrollToBottom() {
@@ -210,6 +224,17 @@ async function runStream(
           }
 
           if (event.type === 'error') {
+            if (event.content === 'PENDING_EXISTS') {
+              errorMessage.value = '当前会话还有待审批的操作，请先处理审批。'
+              chatStore.updateLastMessage('当前会话有待审批操作，请先处理。')
+              interrupt.value = null
+              void restorePendingInterrupt(sessionId)
+              return
+            }
+            if (event.content === 'RESUME_MISMATCH') {
+              errorMessage.value = '审批状态已失效，请刷新会话后重试。'
+              return
+            }
             errorMessage.value = event.content || '生成失败，请稍后重试'
             if (!answer) chatStore.updateLastMessage('生成失败，请稍后重试。')
             return
@@ -310,6 +335,9 @@ async function resumeInterrupt(decision: 'approve' | 'reject') {
       signal,
     ),
   )
+  if (!interrupt.value && errorMessage.value) {
+    await restorePendingInterrupt(sessionId)
+  }
 }
 
 /** 点击快捷问题：直接发送 */

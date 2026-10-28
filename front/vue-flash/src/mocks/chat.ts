@@ -2,12 +2,13 @@
 // 将 MOCK_CHAT_ENABLED 改为 false 即恢复真实 /chat 接口。
 
 import type {
+  ChatPendingInfo,
   ChatSessionDetail,
   ChatSessionSummary,
   ChatSSEEvent,
 } from '@/types'
 
-export const MOCK_CHAT_ENABLED = false
+export const MOCK_CHAT_ENABLED = true
 
 interface MockMessage {
   role: 'user' | 'assistant'
@@ -287,6 +288,18 @@ export async function mockChatGetSession(sessionId: string): Promise<ChatSession
     session_id: session.id,
     pending_run_id: session.pending_run_id,
     history: toHistory(session),
+  }
+}
+
+export async function mockChatGetPending(sessionId: string): Promise<ChatPendingInfo | null> {
+  await sleep(120, new AbortController().signal)
+  const session = findSession(sessionId)
+  if (!session?.pending) return null
+  return {
+    run_id: session.pending.run_id,
+    payload: session.pending.payload,
+    query: session.pending.query,
+    active: true,
   }
 }
 

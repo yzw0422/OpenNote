@@ -19,8 +19,16 @@ class ChatService:
         return await sm.session_manager.get_pending_run_id(session_id,user_id)
 
     async def handle_delete_session(self,session_id:str,user_id:str)->None:
-        """处理删除会话逻辑"""
+        """处理删除会话逻辑，并清理对应的 Agent checkpoint"""
+        pending_run_id = await sm.session_manager.get_pending_run_id(session_id,user_id)
         await sm.session_manager.clear_session(session_id,user_id)
+        if not pending_run_id:
+            return
+        try:
+            from app.agent.agent import get_checkpoint
+            await get_checkpoint().adelete_thread(pending_run_id)
+        except Exception as e:
+            logger.warning(f"删除会话 {session_id} 的 pending checkpoint 失败：{str(e)}")
 
     async def handle_get_all_sessions(self)->list[str]:
         """处理获取所有会话逻辑"""
