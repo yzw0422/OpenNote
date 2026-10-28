@@ -1,6 +1,6 @@
 <!-- 笔记模板弹窗：选择套用、从当前笔记保存、编辑/删除/排序 -->
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { noteTemplatesApi } from '@/api/noteTemplates'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -16,12 +16,14 @@ const props = defineProps<{
   saveCurrent?: boolean
   /** 保存成功后自动关闭弹窗 */
   closeOnSave?: boolean
+  /** 管理模板时隐藏“把当前笔记存为模板” */
+  hideSaveCurrent?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'update:open', value: boolean): void
-  (e: 'apply', template: NoteTemplate): void
   (e: 'notify', message: string, type: 'success' | 'error'): void
+  (e: 'changed'): void
 }>()
 
 const { t } = useI18n()
@@ -32,6 +34,10 @@ const showForm = ref(false)
 const editingId = ref<string | null>(null)
 const saving = ref(false)
 const deleteTarget = ref<NoteTemplate | null>(null)
+const managerMode = ref(false)
+const dragIndex = ref<number | null>(null)
+const dragOverIndex = ref<number | null>(null)
+const showList = computed(() => !props.saveCurrent || managerMode.value)
 
 const form = reactive({
   name: '',
@@ -72,6 +78,7 @@ watch(
   (open) => {
     if (!open) return
     deleteTarget.value = null
+    managerMode.value = false
     if (props.saveCurrent) {
       saveCurrent()
     } else {
@@ -85,6 +92,12 @@ watch(
 function openCreate() {
   resetForm()
   showForm.value = true
+}
+
+function openManager() {
+  showForm.value = false
+  resetForm()
+  managerMode.value = true
 }
 
 function saveCurrent() {
@@ -127,7 +140,8 @@ async function submitForm() {
     showForm.value = false
     resetForm()
     await loadTemplates()
-    if (props.closeOnSave) close()
+    emit('changed')
+    if (props.closeOnSave && !managerMode.value) close()
   } catch {
     emit('notify', t('note.templateSaveFailed'), 'error')
   } finally {
@@ -142,33 +156,47 @@ async function confirmDelete() {
     deleteTarget.value = null
     emit('notify', t('note.templateDeleted'), 'success')
     await loadTemplates()
+    emit('changed')
   } catch {
     emit('notify', t('note.templateDeleteFailed'), 'error')
   }
 }
 
-/** 上移/下移后把完整顺序提交给后端 */
-async function move(index: number, delta: number) {
+/** 拖拽排序并把完整顺序提交给后端 */
+function onDragStart(index: number, event: DragEvent) {
+  dragIndex.value = index
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', String(index))
+  }
+}
+
+function onDragOver(index: number) {
+  dragOverIndex.value = index
+}
+
+async function onDrop(index: number) {
+  const from = dragIndex.value
+  dragIndex.value = null
+  dragOverIndex.value = null
+  if (from === null || from === index) return
   const next = [...templates.value]
-  const target = index + delta
-  if (target < 0 || target >= next.length) return
-  const current = next[index]
-  const other = next[target]
-  if (!current || !other) return
-  next[index] = other
-  next[target] = current
+  const [moved] = next.splice(from, 1)
+  if (!moved) return
+  next.splice(index, 0, moved)
   templates.value = next
   try {
     await noteTemplatesApi.reorder(next.map((item) => item.id))
+    emit('changed')
   } catch {
     emit('notify', t('note.templateSaveFailed'), 'error')
     await loadTemplates()
   }
 }
 
-function apply(template: NoteTemplate) {
-  emit('apply', template)
-  close()
+function onDragEnd() {
+  dragIndex.value = null
+  dragOverIndex.value = null
 }
 
 function categoryLabel(category: string) {
@@ -186,7 +214,13 @@ function categoryLabel(category: string) {
           <header class="panel-head">
             <div>
               <h2 class="panel-title">
-                {{ props.saveCurrent ? t('note.templateSaveCurrent') : t('note.templateTitle') }}
+                {{
+                  managerMode
+                    ? t('note.templateTitle')
+                    : props.saveCurrent
+                      ? t('note.templateSaveCurrent')
+                      : t('note.templateTitle')
+                }}
               </h2>
               <p class="panel-hint">{{ t('note.templateHint') }}</p>
             </div>
@@ -202,11 +236,16 @@ function categoryLabel(category: string) {
             </button>
           </header>
 
-          <div v-if="!saveCurrent" class="toolbar">
+          <div v-if="showList" class="toolbar">
             <button type="button" class="primary-btn" @click="openCreate">
               {{ t('note.templateNew') }}
             </button>
-            <button type="button" class="ghost-btn" @click="saveCurrent">
+            <button
+              v-if="!hideSaveCurrent"
+              type="button"
+              class="ghost-btn"
+              @click="saveCurrent"
+            >
               {{ t('note.templateSaveCurrent') }}
             </button>
           </div>
@@ -234,9 +273,17 @@ function categoryLabel(category: string) {
             </label>
             <div class="form-actions">
               <button
+                v-if="props.saveCurrent"
+                type="button"
+                class="ghost-btn manage-form-btn"
+                @click="openManager"
+              >
+                {{ t('note.templateManage') }}
+              </button>
+              <button
                 type="button"
                 class="ghost-btn"
-                @click="props.saveCurrent ? close() : (showForm = false)"
+                @click="managerMode || !props.saveCurrent ? (showForm = false) : close()"
               >
                 {{ t('note.templateCancel') }}
               </button>
@@ -251,13 +298,31 @@ function categoryLabel(category: string) {
             </div>
           </div>
 
-          <div v-if="!saveCurrent" class="panel-body">
+          <div v-if="showList" class="panel-body">
             <div v-if="loading" class="state">{{ t('note.loading') }}</div>
             <div v-else-if="failed" class="state error">{{ t('note.templateLoadFailed') }}</div>
             <div v-else-if="!templates.length" class="state">{{ t('note.templateEmpty') }}</div>
             <ul v-else class="template-list">
-              <li v-for="(template, index) in templates" :key="template.id" class="template-item">
+              <li
+                v-for="(template, index) in templates"
+                :key="template.id"
+                class="template-item"
+                :class="{ dragging: dragOverIndex === index }"
+                draggable="true"
+                @dragstart="onDragStart(index, $event)"
+                @dragover.prevent="onDragOver(index)"
+                @drop.prevent="onDrop(index)"
+                @dragend="onDragEnd"
+              >
                 <div class="template-head">
+                  <svg class="drag-handle" width="18" height="26" viewBox="0 0 24 32" fill="currentColor" aria-hidden="true">
+                    <circle cx="9" cy="7" r="1.6" />
+                    <circle cx="15" cy="7" r="1.6" />
+                    <circle cx="9" cy="16" r="1.6" />
+                    <circle cx="15" cy="16" r="1.6" />
+                    <circle cx="9" cy="25" r="1.6" />
+                    <circle cx="15" cy="25" r="1.6" />
+                  </svg>
                   <span class="template-icon">{{ template.name.slice(0, 1) }}</span>
                   <div class="template-title">
                     <span class="template-name">{{ template.name }}</span>
@@ -275,9 +340,6 @@ function categoryLabel(category: string) {
                   {{ template.content.slice(0, 80) }}
                 </p>
                 <div class="template-actions">
-                  <button type="button" class="mini-btn primary" @click="apply(template)">
-                    {{ t('note.templateUse') }}
-                  </button>
                   <button
                     type="button"
                     class="mini-btn"
@@ -293,24 +355,6 @@ function categoryLabel(category: string) {
                     @click="deleteTarget = template"
                   >
                     {{ t('note.templateDelete') }}
-                  </button>
-                  <button
-                    type="button"
-                    class="mini-btn"
-                    :disabled="index === 0"
-                    :title="t('note.templateMoveUp')"
-                    @click="move(index, -1)"
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    class="mini-btn"
-                    :disabled="index === templates.length - 1"
-                    :title="t('note.templateMoveDown')"
-                    @click="move(index, 1)"
-                  >
-                    ↓
                   </button>
                 </div>
               </li>
@@ -479,6 +523,10 @@ function categoryLabel(category: string) {
     display: flex;
     justify-content: flex-end;
     gap: 8px;
+
+    .manage-form-btn {
+      margin-right: auto;
+    }
   }
 }
 
@@ -512,8 +560,8 @@ function categoryLabel(category: string) {
 .template-item {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 16px;
+  gap: 6px;
+  padding: 12px;
   border: 1px solid var(--border-color);
   border-radius: 12px;
   background-color: var(--bg-card);
@@ -523,10 +571,22 @@ function categoryLabel(category: string) {
     border-color: var(--accent);
   }
 
+  &.dragging {
+    border-color: var(--accent);
+    box-shadow: inset 0 2px 0 var(--accent);
+  }
+
   .template-head {
     display: flex;
     align-items: flex-start;
     gap: 10px;
+  }
+
+  .drag-handle {
+    flex-shrink: 0;
+    margin-top: 9px;
+    color: var(--text-muted);
+    cursor: grab;
   }
 
   .template-icon {
@@ -534,12 +594,12 @@ function categoryLabel(category: string) {
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: 38px;
-    height: 38px;
+    width: 40px;
+    height: 48px;
     border-radius: 10px;
     background-color: var(--accent-soft);
     font-family: 'Noto Sans SC';
-    font-size: 16px;
+    font-size: 18px;
     color: var(--accent);
   }
 
@@ -577,13 +637,13 @@ function categoryLabel(category: string) {
 
   .template-preview {
     margin: 0;
-    min-height: 36px;
+    min-height: 18px;
     font-family: 'Noto Sans SC';
-    font-size: 12px;
+    font-size: 11px;
     line-height: 18px;
     color: var(--text-muted);
     display: -webkit-box;
-    -webkit-line-clamp: 2;
+    -webkit-line-clamp: 1;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
@@ -596,7 +656,7 @@ function categoryLabel(category: string) {
   }
 
   .mini-btn {
-    padding: 4px 8px;
+    padding: 3px 7px;
     border: 1px solid var(--border-color);
     border-radius: 6px;
     background: transparent;

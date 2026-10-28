@@ -4,6 +4,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { noteTemplatesApi } from '@/api/noteTemplates'
+import NoteTemplates from '@/components/notes/NoteTemplates.vue'
+import ToastMessage from '@/components/ToastMessage.vue'
 import type { NoteTemplate } from '@/types'
 
 const { t } = useI18n()
@@ -12,6 +14,20 @@ const router = useRouter()
 const templates = ref<NoteTemplate[]>([])
 const loading = ref(true)
 const failed = ref(false)
+const showManager = ref(false)
+const toast = ref<{ message: string; type: 'success' | 'error' }>({
+  message: '',
+  type: 'error',
+})
+let toastTimer: ReturnType<typeof setTimeout> | undefined
+
+function showToast(message: string, type: 'success' | 'error' = 'error') {
+  toast.value = { message, type }
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => {
+    toast.value = { message: '', type }
+  }, 3000)
+}
 
 function isBlank(template: NoteTemplate) {
   return !template.title.trim() && !template.content.trim() && (template.tags ?? []).length === 0
@@ -64,6 +80,9 @@ function categoryLabel(category: string) {
         <h1>{{ t('note.templatePickerTitle') }}</h1>
         <p>{{ t('note.templatePickerHint') }}</p>
       </div>
+      <button type="button" class="manage-btn" @click="showManager = true">
+        {{ t('note.templateManage') }}
+      </button>
     </header>
 
     <div v-if="loading" class="state">{{ t('note.loading') }}</div>
@@ -108,6 +127,19 @@ function categoryLabel(category: string) {
         </div>
       </button>
     </div>
+
+    <NoteTemplates
+      v-model:open="showManager"
+      note-title=""
+      note-content=""
+      note-category=""
+      :note-tags="[]"
+      hide-save-current
+      @changed="loadTemplates"
+      @notify="showToast"
+    />
+
+    <ToastMessage :message="toast.message" :type="toast.type" />
   </div>
 </template>
 
@@ -159,6 +191,24 @@ function categoryLabel(category: string) {
     font-family: 'Noto Sans SC';
     font-size: 13px;
     color: var(--text-muted);
+  }
+
+  .manage-btn {
+    margin-left: auto;
+    margin-top: 2px;
+    padding: 7px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background-color: transparent;
+    font-family: 'Noto Sans SC';
+    font-size: 13px;
+    color: var(--text-secondary);
+    cursor: pointer;
+
+    &:hover {
+      color: var(--text-primary);
+      background-color: var(--bg-hover);
+    }
   }
 }
 
