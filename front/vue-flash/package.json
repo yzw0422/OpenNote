@@ -15,6 +15,7 @@
     "format": "prettier --write --experimental-cli src/"
   },
   "dependencies": {
+    "@antv/g6": "^5.1.1",
     "@tiptap/extension-code-block-lowlight": "^2.27.2",
     "@tiptap/extension-image": "^2.27.2",
     "@tiptap/extension-link": "^2.27.2",
@@ -25,6 +26,7 @@
     "@tiptap/starter-kit": "^2.27.2",
     "@tiptap/vue-3": "^2.27.2",
     "axios": "^1.20.0",
+    "d3-force": "^3.0.0",
     "dompurify": "^3.4.17",
     "lowlight": "^3.3.0",
     "marked": "^18.1.2",
@@ -36,6 +38,7 @@
   },
   "devDependencies": {
     "@tsconfig/node24": "^24.0.4",
+    "@types/d3-force": "^3.0.10",
     "@types/node": "^24.13.3",
     "@types/turndown": "^5.0.6",
     "@vitejs/plugin-vue": "^6.0.8",

@@ -25,8 +25,8 @@ const { t } = useI18n()
 /* ============ 登录相关操作 ============ */
 /** 点击“使用测试账号”：填入演示用账号密码，便于快速体验 */
 function useTestAccount() {
-  username.value = 'admin'
-  password.value = '123456'
+  username.value = 'REDACTED_TEST_ACCOUNT'
+  password.value = 'REDACTED_TEST_PASSWORD'
 }
 
 /** 点击“注册”：跳转到注册页面 */
