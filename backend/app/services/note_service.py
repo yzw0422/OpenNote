@@ -215,7 +215,7 @@ class NoteService:
         if tag:
             note_list = [n for n in note_list if n.tags and tag in n.tags]
 
-        return note_list,count_stmt
+        return note_list,total
 
     async def search_notes(
             self,
