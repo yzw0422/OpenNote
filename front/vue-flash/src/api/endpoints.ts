@@ -38,6 +38,21 @@ export const endpoints = {
   noteTemplateUpdate: (id: string) => `/note_template/${id}`,
   noteTemplateDelete: (id: string) => `/note_template/${id}`,
 
+  // 知识图谱
+  graphOverview: '/api/graph/overview',
+  graphEvents: '/api/graph/events',
+  graphEntity: (id: string) => `/api/graph/entity/${id}`,
+  graphEntityNeighbors: (id: string) => `/api/graph/entity/${id}/neighbors`,
+  graphEntitySources: (id: string) => `/api/graph/entity/${id}/sources`,
+  graphDocRelated: (id: string) => `/api/graph/entity/${id}/related`,
+  graphSearch: '/api/graphsearch',
+  graphExtractLogs: '/api/graph/extract-logs',
+  graphEntities: '/api/graph/entities',
+  graphEntityUpdate: (id: string) => `/api/graph/entities/${id}`,
+  graphEntityMerge: '/api/graph/entities/merge',
+  graphTypes: '/api/graph/types',
+  graphReExtract: (id: string) => `/api/graph/notes/${id}/re-extract`,
+
   // AI 对话与会话
   chatQueryStream: '/chat/agent/query/stream',
   chatResume: '/chat/agent/resume',
