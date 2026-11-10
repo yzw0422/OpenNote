@@ -1,0 +1,428 @@
+<!-- 知识图谱页面：总览、搜索、类型筛选、节点详情与抽取事件刷新 -->
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { graphApi } from '@/api/graph'
+import GraphCanvas from '@/components/graph/GraphCanvas.vue'
+import EntityDetailPanel from '@/components/graph/EntityDetailPanel.vue'
+import { useGraphEvents } from '@/composables/useGraphEvents'
+import type {
+  EntityType,
+  GraphSearchResult,
+  GraphSSEEvent,
+  GraphView,
+} from '@/types/graph'
+
+const { t } = useI18n()
+const router = useRouter()
+
+const GRAPH_LIMIT = 100
+
+const view = ref<GraphView>({ nodes: [], edges: [] })
+const types = ref<EntityType[]>([])
+const loading = ref(true)
+const failed = ref(false)
+const activeType = ref('')
+const fitSignal = ref(0)
+const selected = ref<{ id: string; nodeType: 'entity' | 'note' | 'doc' } | null>(null)
+
+const q = ref('')
+const searchResults = ref<GraphSearchResult | null>(null)
+const searchOpen = ref(false)
+const searchBox = ref<HTMLElement | null>(null)
+let searchSeq = 0
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+let reloadTimer: ReturnType<typeof setTimeout> | undefined
+
+const typeColors = computed(() =>
+  Object.fromEntries(types.value.map((item) => [item.id, item.color])),
+)
+
+const displayedNodes = computed(() => view.value.nodes)
+
+async function loadGraph(silent = false) {
+  if (!silent) loading.value = true
+  failed.value = false
+  try {
+    const [graphView, entityTypes] = await Promise.all([
+      graphApi.overview({
+        types: activeType.value || undefined,
+        limit: GRAPH_LIMIT,
+      }),
+      graphApi.types(),
+    ])
+    view.value = graphView
+    types.value = entityTypes
+  } catch {
+    failed.value = true
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(() => {
+  void loadGraph()
+  document.addEventListener('mousedown', onDocumentMouseDown)
+})
+
+onBeforeUnmount(() => {
+  clearTimeout(searchTimer)
+  clearTimeout(reloadTimer)
+  document.removeEventListener('mousedown', onDocumentMouseDown)
+})
+
+function onDocumentMouseDown(event: MouseEvent) {
+  if (!searchOpen.value) return
+  const target = event.target as Node | null
+  if (target && !searchBox.value?.contains(target)) closeSearch()
+}
+
+const onGraphEvent = (event: GraphSSEEvent) => {
+  if (event.type !== 'extract_done' && event.type !== 'extract_failed') return
+  clearTimeout(reloadTimer)
+  reloadTimer = setTimeout(() => {
+    void loadGraph(true)
+  }, 1500)
+}
+
+const { connected } = useGraphEvents(onGraphEvent)
+
+function refresh() {
+  fitSignal.value += 1
+  void loadGraph()
+}
+
+function selectNode(id: string) {
+  const node = view.value.nodes.find((item) => item.id === id)
+  if (node) selected.value = { id: node.id, nodeType: node.node_type }
+}
+
+function selectSearchEntity(id: string) {
+  if (!view.value.nodes.some((node) => node.id === id)) {
+    void loadGraph(true)
+  }
+  selected.value = { id, nodeType: 'entity' }
+  closeSearch()
+}
+
+function openSearchNote(id: string) {
+  void router.push({ name: 'note', params: { id } })
+  closeSearch()
+}
+
+function onSearchInput() {
+  clearTimeout(searchTimer)
+  const seq = ++searchSeq
+  const keyword = q.value.trim()
+  if (!keyword) {
+    searchResults.value = null
+    searchOpen.value = false
+    return
+  }
+  searchTimer = setTimeout(async () => {
+    try {
+      const result = await graphApi.search(keyword)
+      if (seq !== searchSeq || q.value.trim() !== keyword) return
+      searchResults.value = result
+      searchOpen.value = true
+    } catch {
+      if (seq === searchSeq) searchResults.value = null
+    }
+  }, 300)
+}
+
+function onSearchEnter() {
+  const firstEntity = searchResults.value?.entities[0]
+  if (firstEntity) {
+    selectSearchEntity(firstEntity.id)
+    return
+  }
+  const firstNote = searchResults.value?.notes[0]
+  if (firstNote) openSearchNote(firstNote.id)
+}
+
+function closeSearch() {
+  searchSeq += 1
+  q.value = ''
+  searchResults.value = null
+  searchOpen.value = false
+}
+
+function typeLabel(name: string) {
+  return name || t('graph.entityTitle')
+}
+</script>
+
+<template>
+  <div class="graph-page">
+    <div class="graph-toolbar">
+      <span
+        class="sse-dot"
+        :class="{ online: connected }"
+        :title="connected ? t('graph.sseConnected') : t('graph.sseReconnecting')"
+      ></span>
+      <div ref="searchBox" class="search-box">
+        <input
+          v-model="q"
+          type="text"
+          :placeholder="t('graph.searchPlaceholder')"
+          @input="onSearchInput"
+          @keydown.enter="onSearchEnter"
+          @keydown.escape="closeSearch"
+        />
+        <div v-if="searchOpen && searchResults" class="search-panel">
+          <p
+            v-if="!searchResults.entities.length && !searchResults.notes.length"
+            class="search-empty"
+          >
+            {{ t('graph.searchNoResult') }}
+          </p>
+          <template v-if="searchResults.entities.length">
+            <p class="search-group">{{ t('graph.entitiesGroup') }}</p>
+            <button
+              v-for="item in searchResults.entities"
+              :key="item.id"
+              type="button"
+              class="search-item"
+              @click="selectSearchEntity(item.id)"
+            >
+              <span
+                class="search-dot"
+                :style="{ backgroundColor: (item.type_id && typeColors[item.type_id]) || '#64748b' }"
+              ></span>
+              {{ item.name }}
+            </button>
+          </template>
+          <template v-if="searchResults.notes.length">
+            <p class="search-group">{{ t('graph.notesGroup') }}</p>
+            <button
+              v-for="item in searchResults.notes"
+              :key="item.id"
+              type="button"
+              class="search-item"
+              @click="openSearchNote(item.id)"
+            >
+              {{ item.title || item.id }}
+            </button>
+          </template>
+        </div>
+      </div>
+      <select v-model="activeType" class="type-select" @change="loadGraph()">
+        <option value="">{{ t('graph.allTypes') }}</option>
+        <option v-for="item in types" :key="item.id" :value="item.id">
+          {{ typeLabel(item.display_name) }}
+        </option>
+      </select>
+      <button type="button" class="refresh-btn" @click="refresh">{{ t('graph.refresh') }}</button>
+    </div>
+
+    <GraphCanvas
+      :view="view"
+      :type-colors="typeColors"
+      :fit-signal="fitSignal"
+      @select="selectNode"
+    />
+
+    <div v-if="loading" class="overlay-state">{{ t('graph.loading') }}</div>
+    <div v-else-if="failed && !displayedNodes.length" class="overlay-state">
+      <p>{{ t('graph.loadFailed') }}</p>
+      <button type="button" class="refresh-btn" @click="loadGraph()">{{ t('graph.retry') }}</button>
+    </div>
+    <div v-else-if="!displayedNodes.length" class="overlay-state">
+      <p>{{ t('graph.emptyMessage') }}</p>
+    </div>
+
+    <div v-if="displayedNodes.length >= GRAPH_LIMIT && !activeType" class="truncated-hint">
+      {{ t('graph.truncatedHint', { count: GRAPH_LIMIT }) }}
+    </div>
+
+    <EntityDetailPanel
+      v-if="selected"
+      :key="`${selected.nodeType}:${selected.id}`"
+      :node-id="selected.id"
+      :node-type="selected.nodeType"
+      :types="types"
+      @close="selected = null"
+      @changed="loadGraph(true)"
+    />
+  </div>
+</template>
+
+<style scoped lang="scss">
+.graph-page {
+  position: relative;
+  height: calc(100vh - 32px);
+  margin: 16px 20px 16px 50px;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background-color: var(--bg-page);
+}
+
+.graph-toolbar {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 28px);
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background-color: var(--bg-card);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+
+  .sse-dot {
+    width: 8px;
+    height: 8px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background-color: var(--danger);
+
+    &.online {
+      background-color: #22c55e;
+    }
+  }
+
+  .search-box {
+    position: relative;
+
+    input {
+      width: 220px;
+      padding: 7px 10px;
+      border: 1px solid var(--border-color);
+      border-radius: 7px;
+      background-color: var(--bg-soft);
+      font-family: 'Noto Sans SC';
+      font-size: 13px;
+      color: var(--text-primary);
+      outline: none;
+
+      &:focus {
+        border-color: var(--accent);
+      }
+    }
+  }
+
+  .search-panel {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 20;
+    width: 280px;
+    max-height: 360px;
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background-color: var(--bg-card);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.12);
+  }
+
+  .search-group {
+    margin: 6px 8px 3px;
+    font-family: 'Noto Sans SC';
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .search-empty {
+    margin: 0;
+    padding: 14px 10px;
+    text-align: center;
+    font-family: 'Noto Sans SC';
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .search-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    padding: 6px 8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    text-align: left;
+    font-family: 'Noto Sans SC';
+    font-size: 13px;
+    color: var(--text-primary);
+    cursor: pointer;
+
+    &:hover {
+      background-color: var(--bg-hover);
+    }
+  }
+
+  .search-dot {
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
+    border-radius: 50%;
+  }
+
+  .type-select {
+    padding: 7px 9px;
+    border: 1px solid var(--border-color);
+    border-radius: 7px;
+    background-color: var(--bg-soft);
+    font-family: 'Noto Sans SC';
+    font-size: 13px;
+    color: var(--text-primary);
+    outline: none;
+  }
+
+  .refresh-btn {
+    padding: 7px 12px;
+    border: none;
+    border-radius: 7px;
+    background-color: var(--accent);
+    font-family: 'Noto Sans SC';
+    font-size: 13px;
+    color: var(--text-on-accent);
+    cursor: pointer;
+
+    &:hover {
+      background-color: var(--accent-strong);
+    }
+  }
+}
+
+.overlay-state {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background-color: color-mix(in srgb, var(--bg-page) 75%, transparent);
+  font-family: 'Noto Sans SC';
+  font-size: 13px;
+  color: var(--text-muted);
+  pointer-events: none;
+
+  button {
+    pointer-events: auto;
+  }
+}
+
+.truncated-hint {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+  z-index: 15;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background-color: var(--bg-card);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  font-family: 'Noto Sans SC';
+  font-size: 11px;
+  color: var(--text-muted);
+}
+</style>
