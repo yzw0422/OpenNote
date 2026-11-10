@@ -325,7 +325,7 @@ export async function mockNoteAutocomplete(context: string): Promise<NoteAutocom
 
 /* ============ 笔记模板 mock ============ */
 
-export const MOCK_NOTE_TEMPLATES_ENABLED = true
+export const MOCK_NOTE_TEMPLATES_ENABLED = false
 
 const TEMPLATE_STORAGE_KEY = 'mock-note-templates'
 
