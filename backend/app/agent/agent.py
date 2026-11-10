@@ -14,9 +14,7 @@ import json
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 
-import aiohttp
 from langchain.agents import create_agent
-from langchain_classic.schema import output
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, BaseMessage
 from langchain_core.tools import BaseTool
 from langgraph.types import Command
@@ -510,17 +508,17 @@ async def _emit_agent_event(agent,inputs,config,thinking_queue,full_response):
                 elif isinstance(content,list):
                     text = "".join(item.get("text","") for item in content if isinstance(item,dict))
                     await emit_response(text)
-                elif event_type=="on_tool_start":
+            elif event_type=="on_tool_start":
                     tool=event_data.get("name","unknown_tool")
                     await emit_thinking("tool_start",f"正在调用 {tool}",
                                         {"tool":tool,"tool_input":event_data.get("input")})
-                elif event_type=="on_tool_end":
+            elif event_type=="on_tool_end":
                     tool=event_data.get("name","unknown_tool")
                     tool_output = event_data.get("output")
                     if isinstance(tool_output,BaseMessage):
                         tool_output=tool_output.content
                     await emit_thinking("tool_end",f"{tool} 已完成",{"tool":tool,"tool_output":tool_output})
-                elif event_type == "on_chat_model_end":
+            elif event_type == "on_chat_model_end":
                 # 非流式/假模型不产生 on_chat_model_stream，这里兜底收割最终文本；
                 # 真实流式模型已逐块累积（full_response 非空）则跳过，避免重复。
                     if not full_response:
@@ -579,7 +577,7 @@ async def get_agent_stream_response(
                     history = await sm.session_manager.get_history(session_id,user_id)
                     chat_history = _build_chat_history(history)
                     system_prompt =(
-                        load_prompt("rag_context_prompt").replace("{context}",rag_context)
+                        load_prompt("main_prompt").replace("{context}",rag_context)
                         if rag_context else agent_factory.default_system_prompt
                     )
                     agent = agent_factory.create_agent(
