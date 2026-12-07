@@ -91,9 +91,9 @@ class AnswerabilityEvaluator:
 
   def _rule_fallback(self)->AnswerabilityResult:
     return AnswerabilityResult(
-      answerable=False,
-      confidence=0.75,
-      reason="Local evidence is available and query does not require freshness.",
+      answerable=True,
+      confidence=0.55,
+      reason="Using available local evidence because the LLM evaluator is unavailable.",
       web_queries=[],
     )
 
@@ -106,6 +106,7 @@ class AnswerabilityEvaluator:
     prompt = (
       self._template()
       .replace("{query}",query)
+      .replace("{evidence}",_format_evidence(evidences))
       .replace("{evidences}",_format_evidence(evidences))
     )
     response = await  model.ainvoke(prompt)

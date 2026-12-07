@@ -30,9 +30,7 @@ const confirmDelete = ref(false)
 const reExtracting = ref(false)
 const actionMessage = ref('')
 
-const entityType = computed(() =>
-  props.types.find((item) => item.id === entity.value?.type_id),
-)
+const entityType = computed(() => props.types.find((item) => item.id === entity.value?.type_id))
 
 const docEntities = computed(() =>
   (docView.value?.nodes ?? []).filter((node) => node.node_type === 'entity'),
@@ -46,14 +44,23 @@ watch(
     entity.value = null
     links.value = []
     docView.value = null
+    actionMessage.value = ''
     try {
       if (type === 'entity') {
-        const [detail, sourceLinks] = await Promise.all([
+        const [detailResult, sourceResult] = await Promise.allSettled([
           graphApi.entity(id),
           graphApi.sources(id),
         ])
-        entity.value = detail
-        links.value = sourceLinks ?? []
+        if (detailResult.status === 'fulfilled') {
+          entity.value = detailResult.value
+        } else {
+          error.value = true
+        }
+        if (sourceResult.status === 'fulfilled') {
+          links.value = sourceResult.value ?? []
+        } else {
+          actionMessage.value = t('graph.sourcesLoadFailed')
+        }
       } else if (type === 'doc') {
         docView.value = await graphApi.docRelated(id)
       }
@@ -205,7 +212,9 @@ async function deleteEntity() {
     <ConfirmDialog
       :open="confirmDelete"
       :title="t('graph.deleteEntity')"
-      :message="t('graph.deleteEntityConfirm', { name: entity?.display_name || entity?.name || '' })"
+      :message="
+        t('graph.deleteEntityConfirm', { name: entity?.display_name || entity?.name || '' })
+      "
       :confirm-text="t('graph.deleteEntity')"
       :cancel-text="t('graph.cancel')"
       danger

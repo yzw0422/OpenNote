@@ -106,6 +106,16 @@ export interface ChatSessionDetail {
   session_id: string
   pending_run_id: string | null
   history: [string, string][]
+  timelines?: ChatTimelineEvent[][]
+}
+
+/** 助手消息中持久化的思考、工具和回答事件时间线 */
+export interface ChatTimelineEvent {
+  type: 'thinking' | 'response'
+  seq?: number
+  stage?: string
+  content?: string
+  details?: Record<string, unknown>
 }
 
 /** 会话待审批中断信息 */
@@ -133,13 +143,7 @@ export type ChatSSEEvent =
 /** 知识库上传 SSE 事件 */
 export interface KnowledgeSSEMessage {
   event_type:
-    | 'start'
-    | 'processing'
-    | 'slicing_completed'
-    | 'writing'
-    | 'completed'
-    | 'error'
-    | 'finish'
+    'start' | 'processing' | 'slicing_completed' | 'writing' | 'completed' | 'error' | 'finish'
   filename?: string
   progress?: number
   current?: number

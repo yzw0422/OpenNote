@@ -36,7 +36,7 @@ export interface EntityNoteLink {
   source_type: 'note' | 'doc'
   source_name?: string | null
   mention_count: number
-  context: { snippet: string }[]
+  context: Record<string, unknown>[]
 }
 
 export interface EntityType {

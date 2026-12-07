@@ -31,9 +31,9 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
 
     # LLM（OpenAI 兼容协议；各能力专属变量为空时按原子回落语义回落到 OPENAI_*）
-    OPENAI_BASE_URL: str = ""
+    OPENAI_BASE_URL: str = "https://api.deepseek.com"
     OPENAI_API_KEY: str = ""
-    OPENAI_MODEL_NAME: str = ""
+    OPENAI_MODEL_NAME: str = "deepseek-flash"
     # Agent 直接调用时的独立 API Key（为空回落 OPENAI_API_KEY 语义由调用方实现）
     CHAT_API_KEY: str = ""
 

@@ -26,10 +26,19 @@ interface RawSearchResult {
   notes: { id: string; title: string }[]
 }
 
+function normalizeView(view: Partial<GraphView> | null | undefined): GraphView {
+  return {
+    nodes: Array.isArray(view?.nodes) ? view.nodes : [],
+    edges: Array.isArray(view?.edges) ? view.edges : [],
+  }
+}
+
 export const graphApi = {
   overview: (params?: { types?: string; limit?: number }): Promise<GraphView> => {
     if (MOCK_GRAPH_ENABLED) return mockGraphOverview(params)
-    return request.get<GraphView>(endpoints.graphOverview, { params })
+    return request
+      .get<Partial<GraphView> | null>(endpoints.graphOverview, { params })
+      .then(normalizeView)
   },
 
   entity: (id: string): Promise<GraphEntity | null> => {
@@ -39,12 +48,16 @@ export const graphApi = {
 
   sources: (id: string): Promise<EntityNoteLink[]> => {
     if (MOCK_GRAPH_ENABLED) return mockGraphEntitySources(id)
-    return request.post<EntityNoteLink[]>(endpoints.graphEntitySources(id))
+    return request
+      .post<EntityNoteLink[] | null>(endpoints.graphEntitySources(id))
+      .then((links) => (Array.isArray(links) ? links : []))
   },
 
   docRelated: (id: string): Promise<GraphView> => {
     if (MOCK_GRAPH_ENABLED) return mockGraphDocRelated(id)
-    return request.post<GraphView>(endpoints.graphDocRelated(id))
+    return request
+      .post<Partial<GraphView> | null>(endpoints.graphDocRelated(id))
+      .then(normalizeView)
   },
 
   search: async (q: string): Promise<GraphSearchResult> => {
@@ -62,14 +75,18 @@ export const graphApi = {
 
   types: (): Promise<EntityType[]> => {
     if (MOCK_GRAPH_ENABLED) return mockGraphTypes()
-    return request.get<EntityType[]>(endpoints.graphTypes)
+    return request
+      .get<EntityType[] | null>(endpoints.graphTypes)
+      .then((items) => (Array.isArray(items) ? items : []))
   },
 
   extractLogs: (noteId?: string): Promise<ExtractLog[]> => {
     if (MOCK_GRAPH_ENABLED) return mockGraphExtractLogs(noteId)
-    return request.get<ExtractLog[]>(endpoints.graphExtractLogs, {
-      params: noteId ? { note_id: noteId } : undefined,
-    })
+    return request
+      .get<ExtractLog[] | null>(endpoints.graphExtractLogs, {
+        params: noteId ? { note_id: noteId } : undefined,
+      })
+      .then((logs) => (Array.isArray(logs) ? logs : []))
   },
 
   deleteEntity: (id: string): Promise<null> => {

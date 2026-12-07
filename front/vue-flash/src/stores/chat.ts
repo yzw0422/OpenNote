@@ -1,19 +1,27 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { chatApi } from '@/api/chat'
-import type { ChatSessionSummary } from '@/types'
+import type { ChatSessionSummary, ChatTimelineEvent } from '@/types'
 
 /** 单条对话消息 */
 export interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
+  timeline?: ChatTimelineEvent[]
 }
 
 /** 把后端 [[用户消息, 助手消息], ...] 展开成消息列表 */
-function historyToMessages(history: [string, string][]): ChatMessage[] {
-  return history.flatMap(([user, assistant]) => [
+function historyToMessages(
+  history: [string, string][],
+  timelines: ChatTimelineEvent[][] = [],
+): ChatMessage[] {
+  return history.flatMap(([user, assistant], index) => [
     { role: 'user' as const, content: user },
-    { role: 'assistant' as const, content: assistant },
+    {
+      role: 'assistant' as const,
+      content: assistant,
+      timeline: timelines[index] ?? [],
+    },
   ])
 }
 
@@ -73,7 +81,7 @@ export const useChatStore = defineStore('chat', () => {
     try {
       const detail = await chatApi.getSession(id)
       if (activeId.value !== id) return true
-      messages.value = historyToMessages(detail.history)
+      messages.value = historyToMessages(detail.history, detail.timelines ?? [])
       return true
     } catch (err) {
       if (activeId.value === id) {
@@ -105,6 +113,12 @@ export const useChatStore = defineStore('chat', () => {
     if (last?.role === 'assistant') last.content = content
   }
 
+  /** 保存最近一轮助手消息的完整事件时间线 */
+  function setLastMessageTimeline(timeline: ChatTimelineEvent[]) {
+    const last = messages.value[messages.value.length - 1]
+    if (last?.role === 'assistant') last.timeline = timeline
+  }
+
   /** 本地更新会话标题/时间，避免每次流式结束都强制刷新列表 */
   function touchSession(id: string, patch: Partial<ChatSessionSummary> = {}) {
     const session = getSession(id)
@@ -134,6 +148,7 @@ export const useChatStore = defineStore('chat', () => {
     startNewSession,
     appendMessage,
     updateLastMessage,
+    setLastMessageTimeline,
     touchSession,
     removeSession,
   }

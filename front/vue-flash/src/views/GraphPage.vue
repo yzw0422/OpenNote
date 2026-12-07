@@ -7,12 +7,7 @@ import { graphApi } from '@/api/graph'
 import GraphCanvas from '@/components/graph/GraphCanvas.vue'
 import EntityDetailPanel from '@/components/graph/EntityDetailPanel.vue'
 import { useGraphEvents } from '@/composables/useGraphEvents'
-import type {
-  EntityType,
-  GraphSearchResult,
-  GraphSSEEvent,
-  GraphView,
-} from '@/types/graph'
+import type { EntityType, GraphSearchResult, GraphSSEEvent, GraphView } from '@/types/graph'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -23,9 +18,11 @@ const view = ref<GraphView>({ nodes: [], edges: [] })
 const types = ref<EntityType[]>([])
 const loading = ref(true)
 const failed = ref(false)
+const errorMessage = ref('')
 const activeType = ref('')
 const fitSignal = ref(0)
 const selected = ref<{ id: string; nodeType: 'entity' | 'note' | 'doc' } | null>(null)
+let graphRequestSeq = 0
 
 const q = ref('')
 const searchResults = ref<GraphSearchResult | null>(null)
@@ -42,8 +39,10 @@ const typeColors = computed(() =>
 const displayedNodes = computed(() => view.value.nodes)
 
 async function loadGraph(silent = false) {
+  const requestSeq = ++graphRequestSeq
   if (!silent) loading.value = true
   failed.value = false
+  errorMessage.value = ''
   try {
     const [graphView, entityTypes] = await Promise.all([
       graphApi.overview({
@@ -52,12 +51,16 @@ async function loadGraph(silent = false) {
       }),
       graphApi.types(),
     ])
+    if (requestSeq !== graphRequestSeq) return
     view.value = graphView
     types.value = entityTypes
-  } catch {
+  } catch (error) {
+    if (requestSeq !== graphRequestSeq) return
     failed.value = true
+    const detail = (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
+    errorMessage.value = detail || (error instanceof Error ? error.message : '')
   } finally {
-    loading.value = false
+    if (requestSeq === graphRequestSeq) loading.value = false
   }
 }
 
@@ -67,6 +70,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  graphRequestSeq += 1
   clearTimeout(searchTimer)
   clearTimeout(reloadTimer)
   document.removeEventListener('mousedown', onDocumentMouseDown)
@@ -189,7 +193,9 @@ function typeLabel(name: string) {
             >
               <span
                 class="search-dot"
-                :style="{ backgroundColor: (item.type_id && typeColors[item.type_id]) || '#64748b' }"
+                :style="{
+                  backgroundColor: (item.type_id && typeColors[item.type_id]) || '#64748b',
+                }"
               ></span>
               {{ item.name }}
             </button>
@@ -221,12 +227,14 @@ function typeLabel(name: string) {
       :view="view"
       :type-colors="typeColors"
       :fit-signal="fitSignal"
+      :selected-id="selected?.id"
       @select="selectNode"
     />
 
     <div v-if="loading" class="overlay-state">{{ t('graph.loading') }}</div>
     <div v-else-if="failed && !displayedNodes.length" class="overlay-state">
       <p>{{ t('graph.loadFailed') }}</p>
+      <p v-if="errorMessage" class="error-detail">{{ errorMessage }}</p>
       <button type="button" class="refresh-btn" @click="loadGraph()">{{ t('graph.retry') }}</button>
     </div>
     <div v-else-if="!displayedNodes.length" class="overlay-state">
@@ -409,6 +417,13 @@ function typeLabel(name: string) {
 
   button {
     pointer-events: auto;
+  }
+
+  .error-detail {
+    max-width: min(520px, calc(100% - 40px));
+    color: var(--danger);
+    text-align: center;
+    word-break: break-word;
   }
 }
 

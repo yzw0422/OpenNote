@@ -63,7 +63,7 @@ def _format_supplementary_retrieval(
         lines.append(f"是否使用网络搜索：{user_web_search}")
     if note is not None:
         lines.append(f"状态说明：{note}")
-    lines.extend(['',"[检索证据]",evidence,['补充检索结果结束']])
+    lines.extend(['',"[检索证据]",evidence,"补充检索结果结束"])
     return "\n".join(lines)
 
 def build_pre_search_queries(original_query:str,rag_result)->list[str]:
@@ -148,7 +148,7 @@ async def search_rag(query:str)->str:
     for evidence in getattr(result,"evidences",[]) or []:
         source = getattr(evidence,"source","unknown")
         counts[source]=counts.get(source,0)+1
-    parts = [f"{_SOURCE_LABELS.get(src,src)}c{cnt}条" for src,cnt in counts.items()]
+    parts = [f"{_SOURCE_LABELS.get(src,src)} {cnt}条" for src,cnt in counts.items()]
     summary = "、".join(parts) or "无证据"
     if getattr(result,"used_web",False):
         summary+="，包含网络搜索证据"
@@ -184,4 +184,3 @@ async def search_rag(query:str)->str:
             source_summary=summary,
             user_web_search=bool(getattr(result,"used_web",False)),
         )
-

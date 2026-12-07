@@ -334,7 +334,7 @@ class NoteService:
 
             from app.core.background_init import init_manager
             model = init_manager.chat_model
-            response = model.ainvoke([HumanMessage(content=prompt)])
+            response = await model.ainvoke([HumanMessage(content=prompt)])
             raw_output = getattr(response,"content","")
             json_str = self._extract_json(raw_output)
             result = json.loads(json_str)
@@ -342,9 +342,9 @@ class NoteService:
             category = result.get("category","life")
             logger.info(f"LLM 分析结果：{tags} {category}")
             #写入MySQL
-            async with AsyncSession() as session:
+            async with AsyncSessionLocal() as session:
                 stmt = (
-                    update(Note).where(Note.id == note_id and Note.user_id == user_id).values(tags=tags,category=category)
+                    update(Note).where(Note.id == note_id , Note.user_id == user_id).values(tags=tags,category=category)
 
                 )
                 await session.execute(stmt)

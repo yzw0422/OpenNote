@@ -95,7 +95,7 @@ class AgenticRagService:
         )
         await asyncio.sleep(0) #分帧；让各阶段落入不同事件循环tick,避免一次涌入前端
 
-        answerability = await self.evaluator(query,local_evidences)
+        answerability = await self.evaluator.evaluate(query,local_evidences)
         await self._emit(
             thinking_callback,
             "answerability",

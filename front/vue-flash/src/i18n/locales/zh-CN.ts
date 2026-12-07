@@ -292,6 +292,7 @@ export default {
     aliases: '别名',
     sources: '来源',
     noSources: '暂无来源',
+    sourcesLoadFailed: '来源信息加载失败，实体详情仍可查看',
     noteSource: '笔记',
     docSource: '文档',
     deleteEntity: '删除实体',

@@ -45,7 +45,7 @@ async def search_notes_tool(query:str,top_k:int=5)->str:
         return "当前上下文没有用户ID,无法搜索笔记"
     async with AsyncSessionLocal() as db:
         try:
-            results = await init_manager.note_service.search_notes(db,query_id=user_id,query=query,top_k=top_k)
+            results = await init_manager.note_service.search_notes(db,user_id=user_id,query=query,top_k=top_k)
             if not results:
                 return f"未找到与关键词{query}相关的笔记"
             lines = [f"找到{len(results)}条与关键词{query}相关的笔记"]

@@ -52,7 +52,7 @@ class DatabaseSessionManager:
                     await db.commit()
                     await db.refresh(new_session)
                     logger.info(f"【数据库会话管理】创建新会话: {session_id} 属于用户: {user_id}")
-                    return {"history": []}
+                    return {"history": [], "timelines": [], "metadata": {}}
 
                 if existing_session.user_id != user_id:
                     # 会话存在但不属于当前用户
@@ -71,16 +71,32 @@ class DatabaseSessionManager:
                 )
                 # 转换为 (user_message, assistant_message) 格式
                 history = []
+                timelines = []
                 i = 0
                 while i < len(messages):
                     if messages[i].role == "user" and i + 1 < len(messages) and messages[i+1].role == "assistant":
-                        history.append((messages[i].content, messages[i+1].content))
+                        assistant_message = messages[i+1]
+                        history.append((messages[i].content, assistant_message.content))
+                        metadata = assistant_message.metadata_ or {}
+                        timeline = metadata.get("timeline", [])
+                        timelines.append(timeline if isinstance(timeline, list) else [])
                         i += 2
                     else:
                         i += 1
-                return {"history": history}
+                return {
+                    "history": history,
+                    "timelines": timelines,
+                    "metadata": existing_session.metadata_ or {},
+                }
 
-    async def add_message(self, session_id: str, user_id: str, user_message: str, assistant_message: str):
+    async def add_message(
+        self,
+        session_id: str,
+        user_id: str,
+        user_message: str,
+        assistant_message: str,
+        timeline: list[dict] | None = None,
+    ):
         """添加消息并保存到数据库（会话不存在时创建，标题取首个问题摘要）。"""
         async with get_session_lock(session_id):
             async with AsyncSessionLocal() as db:
@@ -132,7 +148,11 @@ class DatabaseSessionManager:
                 db.add(ChatMessage(
                     session_id=session.id,
                     role="assistant",
-                    content=assistant_message
+                    content=assistant_message,
+                    metadata_={
+                        "timeline_version": 1,
+                        "timeline": timeline or [],
+                    },
                 ))
 
                 # 有新消息时刷新会话更新时间，保证会话列表按最近使用排序
@@ -145,6 +165,64 @@ class DatabaseSessionManager:
         """获取会话历史（会话锁可重入：agent 整次 run 持锁时调用不会死锁）。"""
         session_data = await self.get_session(session_id, user_id)
         return session_data.get("history", [])
+
+    async def set_pending_timeline(
+        self,
+        session_id: str,
+        user_id: str,
+        run_id: str,
+        timeline: list[dict],
+    ) -> None:
+        """保存等待审批 run 的事件时间线，恢复后与新事件合并。"""
+        async with get_session_lock(session_id):
+            async with AsyncSessionLocal() as db:
+                session = await db.run_sync(
+                    lambda session: session.query(ChatSession).filter(
+                        ChatSession.id == session_id,
+                        ChatSession.user_id == user_id,
+                    ).first()
+                )
+                if session is None:
+                    return
+                metadata = dict(session.metadata_ or {})
+                metadata["pending_timeline"] = {
+                    "run_id": run_id,
+                    "timeline": timeline,
+                }
+                session.metadata_ = metadata
+                await db.commit()
+
+    async def get_pending_timeline(
+        self,
+        session_id: str,
+        user_id: str,
+        run_id: str,
+    ) -> list[dict]:
+        """读取指定待审批 run 的时间线。"""
+        session_data = await self.get_session(session_id, user_id)
+        metadata = session_data.get("metadata", {})
+        pending = metadata.get("pending_timeline", {}) if isinstance(metadata, dict) else {}
+        if pending.get("run_id") != run_id:
+            return []
+        timeline = pending.get("timeline", [])
+        return timeline if isinstance(timeline, list) else []
+
+    async def clear_pending_timeline(self, session_id: str, user_id: str) -> None:
+        """审批完成或终止后清理临时时间线。"""
+        async with get_session_lock(session_id):
+            async with AsyncSessionLocal() as db:
+                session = await db.run_sync(
+                    lambda session: session.query(ChatSession).filter(
+                        ChatSession.id == session_id,
+                        ChatSession.user_id == user_id,
+                    ).first()
+                )
+                if session is None:
+                    return
+                metadata = dict(session.metadata_ or {})
+                metadata.pop("pending_timeline", None)
+                session.metadata_ = metadata
+                await db.commit()
 
     async def clear_session(self, session_id: str, user_id: str) -> None:
         """清除会话（级联删除消息）。"""

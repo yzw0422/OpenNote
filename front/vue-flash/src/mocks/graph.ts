@@ -7,7 +7,8 @@ import type {
   GraphView,
 } from '@/types/graph'
 
-export const MOCK_GRAPH_ENABLED = true
+// 图谱页面联调真实 Neo4j 接口；需要离线演示时再切回 true。
+export const MOCK_GRAPH_ENABLED = false
 
 const DELAY = 220
 
@@ -97,10 +98,34 @@ const VIEW: GraphView = {
     { id: 'e1', source: 'entity-rag', target: 'note-rag', kind: 'mention' },
     { id: 'e2', source: 'entity-vector', target: 'note-rag', kind: 'mention' },
     { id: 'e3', source: 'entity-llm', target: 'note-rag', kind: 'mention' },
-    { id: 'e4', source: 'entity-rag', target: 'entity-vector', kind: 'relation', relation_type: '依赖' },
-    { id: 'e5', source: 'entity-rag', target: 'entity-llm', kind: 'relation', relation_type: '使用' },
-    { id: 'e6', source: 'entity-rag', target: 'entity-graph', kind: 'relation', relation_type: '关联' },
-    { id: 'e7', source: 'entity-graph', target: 'entity-neo4j', kind: 'relation', relation_type: '存储于' },
+    {
+      id: 'e4',
+      source: 'entity-rag',
+      target: 'entity-vector',
+      kind: 'relation',
+      relation_type: '依赖',
+    },
+    {
+      id: 'e5',
+      source: 'entity-rag',
+      target: 'entity-llm',
+      kind: 'relation',
+      relation_type: '使用',
+    },
+    {
+      id: 'e6',
+      source: 'entity-rag',
+      target: 'entity-graph',
+      kind: 'relation',
+      relation_type: '关联',
+    },
+    {
+      id: 'e7',
+      source: 'entity-graph',
+      target: 'entity-neo4j',
+      kind: 'relation',
+      relation_type: '存储于',
+    },
     { id: 'e8', source: 'entity-neo4j', target: 'note-db', kind: 'mention' },
     { id: 'e9', source: 'entity-index', target: 'note-db', kind: 'mention' },
     { id: 'e10', source: 'entity-rag', target: 'doc-rag', kind: 'mention' },
@@ -134,9 +159,7 @@ export async function mockGraphOverview(params?: {
       (entity) => entity.id,
     ),
   )
-  const nodes = VIEW.nodes.filter(
-    (node) => node.node_type !== 'entity' || entityIds.has(node.id),
-  )
+  const nodes = VIEW.nodes.filter((node) => node.node_type !== 'entity' || entityIds.has(node.id))
   const nodeIds = new Set(nodes.map((node) => node.id))
   return {
     nodes,
@@ -159,7 +182,8 @@ export async function mockGraphDocRelated(id: string): Promise<GraphView> {
   if (id !== 'doc-rag') return { nodes: [], edges: [] }
   return {
     nodes: VIEW.nodes.filter(
-      (node) => node.id === 'doc-rag' || ['entity-rag', 'entity-vector', 'entity-llm'].includes(node.id),
+      (node) =>
+        node.id === 'doc-rag' || ['entity-rag', 'entity-vector', 'entity-llm'].includes(node.id),
     ),
     edges: VIEW.edges.filter(
       (edge) =>

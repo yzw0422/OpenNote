@@ -8,7 +8,7 @@ from app.core.settings import settings
 ASYNC_DATABASE_URL = (
     f"mysql+aiomysql://{settings.MYSQL_USER}:{settings.MYSQL_PASSWORD}"
     f"@{settings.MYSQL_HOST}:{settings.MYSQL_PORT}"
-    f"/{settings.MYSQL_DATABASE}?charset=utf8"
+    f"/{settings.MYSQL_DATABASE}?charset=utf8mb4"
 )
 
 async_engine = create_async_engine(
@@ -73,7 +73,7 @@ async def check_mysql_connection():
 
     try:
         async with async_engine.connect() as conn:
-            await conn.execute("select 1")
+            await conn.execute(text("select 1"))
         return True
     except Exception as e:
         logger.error(f"Mysql连接失败:{e}")

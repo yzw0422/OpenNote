@@ -4,7 +4,9 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { chatApi } from '@/api/chat'
 import { useChatStore } from '../stores/chat'
-import type { ChatSSEEvent } from '@/types'
+import type { ChatMessage } from '../stores/chat'
+import { markdownToHtml } from '@/utils/markdown'
+import type { ChatSSEEvent, ChatTimelineEvent } from '@/types'
 import robotIcon from '../assets/AIchaticon/robot.svg' // AI 助手机器人图标
 import userIcon from '../assets/layoutasideicon/ic_public_contacts.svg' // 用户头像图标
 
@@ -13,6 +15,28 @@ interface ThinkingItem {
   content: string
   details?: Record<string, unknown>
 }
+
+interface ActivityEvent {
+  id: number
+  kind: 'thinking' | 'response'
+  stage?: string
+  content: string
+  details?: Record<string, unknown>
+}
+
+interface ToolCardItem {
+  key: string
+  tool: string
+  status: 'running' | 'success' | 'error'
+  input?: unknown
+  output?: unknown
+  error?: string
+}
+
+type TimelineEntry =
+  | { kind: 'thought'; key: string; items: ThinkingItem[] }
+  | { kind: 'tool'; key: string; tool: ToolCardItem }
+  | { kind: 'response'; key: string; content: string }
 
 interface InterruptState {
   run_id: string
@@ -30,10 +54,15 @@ const suggestions = ['今天天气怎么样？', '解释一下什么是大模型
 const sending = ref(false)
 /** 是否正在流式生成 */
 const streaming = ref(false)
-/** 思考过程事件 */
-const thinkingEvents = ref<ThinkingItem[]>([])
+/** 单轮 Agent 事件，严格按 SSE 到达顺序保存思考和回答片段 */
+const activityEvents = ref<ActivityEvent[]>([])
+let activitySequence = 0
 /** 思考过程是否展开 */
 const thinkingOpen = ref(true)
+/** 已手动收起的工具卡，按 tool_call_id 独立管理 */
+const collapsedToolCards = ref<Set<string>>(new Set())
+/** 当前正在使用时间线展示的助手消息下标 */
+const liveTimelineMessageIndex = ref<number | null>(null)
 /** 最近一次错误提示 */
 const errorMessage = ref('')
 /** 待确认的工具调用 */
@@ -58,6 +87,132 @@ const STAGE_LABELS: Record<string, string> = {
 
 /** 当前会话的消息列表，为空即欢迎态 */
 const messages = computed(() => chatStore.messages)
+
+const isToolStage = (stage: string) =>
+  stage === 'tool_start' || stage === 'tool_end' || stage === 'tool_error'
+
+/** 将原始事件整理成保持到达顺序的时间线；连续回答片段合并为同一段 Markdown */
+function buildTimelineEntries(events: ActivityEvent[]): TimelineEntry[] {
+  const entries: TimelineEntry[] = []
+  const toolsByRunId = new Map<string, ToolCardItem>()
+  const toolsByName = new Map<string, ToolCardItem>()
+  const toolsByKey = new Map<string, ToolCardItem>()
+
+  events.forEach((event) => {
+    if (event.kind === 'response') {
+      const last = entries[entries.length - 1]
+      if (last?.kind === 'response') {
+        last.content += event.content
+      } else if (event.content) {
+        entries.push({ kind: 'response', key: `response-${event.id}`, content: event.content })
+      }
+      return
+    }
+
+    const stage = event.stage ?? 'thinking'
+    if (!isToolStage(stage)) {
+      const last = entries[entries.length - 1]
+      const thought: ThinkingItem = {
+        stage,
+        content: event.content,
+        details: event.details,
+      }
+      if (last?.kind === 'thought') {
+        const previous = last.items[last.items.length - 1]
+        if (!previous || previous.stage !== thought.stage || previous.content !== thought.content) {
+          last.items.push(thought)
+        }
+      } else {
+        entries.push({
+          kind: 'thought',
+          key: `thought-${event.id}`,
+          items: [thought],
+        })
+      }
+      return
+    }
+
+    const details = event.details ?? {}
+    const tool =
+      typeof details.tool === 'string' && details.tool
+        ? details.tool
+        : event.content || 'unknown_tool'
+    const toolCallId =
+      typeof details.tool_call_id === 'string' && details.tool_call_id
+        ? details.tool_call_id
+        : typeof details.tool_run_id === 'string' && details.tool_run_id
+          ? details.tool_run_id
+          : undefined
+    const key = toolCallId ? `${tool}:${toolCallId}` : `${tool}:${event.id}`
+
+    if (stage === 'tool_start') {
+      const toolCard: ToolCardItem = {
+        key,
+        tool,
+        status: 'running',
+        input: details.tool_input,
+      }
+      entries.push({ kind: 'tool', key: `tool-entry-${event.id}`, tool: toolCard })
+      toolsByKey.set(key, toolCard)
+      toolsByName.set(tool, toolCard)
+      if (toolCallId) toolsByRunId.set(key, toolCard)
+      return
+    }
+
+    const toolCard =
+      (toolCallId ? toolsByRunId.get(key) : undefined) ??
+      toolsByKey.get(key) ??
+      toolsByName.get(tool)
+    if (!toolCard) {
+      const completedCard: ToolCardItem = {
+        key,
+        tool,
+        status: stage === 'tool_error' ? 'error' : 'success',
+      }
+      if (stage === 'tool_error') {
+        completedCard.error =
+          typeof details.error === 'string' ? details.error : event.content || '工具执行失败'
+      } else {
+        completedCard.output = details.tool_output
+      }
+      entries.push({
+        kind: 'tool',
+        key: `tool-entry-${event.id}`,
+        tool: completedCard,
+      })
+      return
+    }
+
+    if (stage === 'tool_error') {
+      toolCard.status = 'error'
+      toolCard.error =
+        typeof details.error === 'string' ? details.error : event.content || '工具执行失败'
+    } else {
+      toolCard.status = 'success'
+      toolCard.output = details.tool_output
+    }
+    toolsByName.delete(tool)
+  })
+
+  return entries
+}
+
+function activityEventsFromTimeline(timeline?: ChatTimelineEvent[]): ActivityEvent[] {
+  return (timeline ?? []).map((event, index) => ({
+    id: event.seq ?? index + 1,
+    kind: event.type,
+    stage: event.stage,
+    content: event.content ?? '',
+    details: event.details,
+  }))
+}
+
+const timelineEntries = computed(() => buildTimelineEntries(activityEvents.value))
+
+function messageTimelineEntries(message: ChatMessage, index: number): TimelineEntry[] {
+  if (index === liveTimelineMessageIndex.value) return timelineEntries.value
+  return buildTimelineEntries(activityEventsFromTimeline(message.timeline))
+}
 
 /** 有消息即视为对话态，用于切换欢迎页与消息列表 */
 const hasConversation = computed(() => messages.value.length > 0)
@@ -127,8 +282,11 @@ async function scrollToBottom() {
 
 /** 重置与单次回答相关的临时状态 */
 function resetTransientState() {
-  thinkingEvents.value = []
+  activityEvents.value = []
+  activitySequence = 0
   thinkingOpen.value = true
+  collapsedToolCards.value = new Set()
+  liveTimelineMessageIndex.value = null
   errorMessage.value = ''
   interrupt.value = null
   lastQuery.value = ''
@@ -151,17 +309,79 @@ function stageLabel(stage: string) {
   return STAGE_LABELS[stage] ?? stage
 }
 
+function toolStatusLabel(status: ToolCardItem['status']) {
+  if (status === 'running') return '运行中'
+  if (status === 'error') return '失败'
+  return '已完成'
+}
+
+function isToolCardOpen(key: string) {
+  return !collapsedToolCards.value.has(key)
+}
+
+function toggleToolCard(key: string) {
+  const next = new Set(collapsedToolCards.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  collapsedToolCards.value = next
+}
+
+function formatToolPayload(value: unknown) {
+  if (value === undefined || value === null || value === '') return '未提供'
+  if (typeof value === 'string') return value.length > 2000 ? `${value.slice(0, 2000)}…` : value
+  try {
+    const text = JSON.stringify(value, null, 2)
+    return text.length > 2000 ? `${text.slice(0, 2000)}…` : text
+  } catch {
+    return String(value)
+  }
+}
+
 /** 追加一条 thinking 事件，并限制最大条数 */
 function pushThinking(event: Extract<ChatSSEEvent, { type: 'thinking' }>) {
-  const item: ThinkingItem = {
+  const item: ActivityEvent = {
+    id: ++activitySequence,
+    kind: 'thinking',
     stage: event.stage ?? 'thinking',
     content: event.content ?? '',
     details: event.details,
   }
-  const last = thinkingEvents.value[thinkingEvents.value.length - 1]
+  const last = activityEvents.value[activityEvents.value.length - 1]
   if (last && last.stage === item.stage && last.content === item.content) return
-  thinkingEvents.value.push(item)
-  if (thinkingEvents.value.length > 50) thinkingEvents.value.shift()
+  activityEvents.value.push(item)
+  if (activityEvents.value.length > 120) activityEvents.value.shift()
+}
+
+/** 记录一段模型输出；连续输出块会在时间线中合并 */
+function pushResponse(content: string) {
+  if (!content) return
+  activityEvents.value.push({
+    id: ++activitySequence,
+    kind: 'response',
+    content,
+  })
+}
+
+function currentTimelineSnapshot(): ChatTimelineEvent[] {
+  const timeline: ChatTimelineEvent[] = []
+  activityEvents.value.forEach((event) => {
+    if (event.kind === 'response') {
+      const last = timeline[timeline.length - 1]
+      if (last?.type === 'response') {
+        last.content = `${last.content ?? ''}${event.content}`
+      } else {
+        timeline.push({ type: 'response', content: event.content })
+      }
+      return
+    }
+    timeline.push({
+      type: 'thinking',
+      stage: event.stage,
+      content: event.content,
+      details: event.details,
+    })
+  })
+  return timeline.map((event, index) => ({ ...event, seq: index + 1 }))
 }
 
 /** 后端返回的 session_id 与当前不一致时同步到 URL */
@@ -185,7 +405,10 @@ function currentAssistantText() {
  */
 async function runStream(
   sessionId: string,
-  runner: (handlers: { onEvent: (event: ChatSSEEvent) => void }, signal: AbortSignal) => Promise<void>,
+  runner: (
+    handlers: { onEvent: (event: ChatSSEEvent) => void },
+    signal: AbortSignal,
+  ) => Promise<void>,
 ) {
   cancelStream()
   const current = new AbortController()
@@ -212,6 +435,7 @@ async function runStream(
             if (event.content) {
               answer += event.content
               chatStore.updateLastMessage(answer)
+              pushResponse(event.content)
               void scrollToBottom()
             }
             return
@@ -227,6 +451,7 @@ async function runStream(
             if (event.content === 'PENDING_EXISTS') {
               errorMessage.value = '当前会话还有待审批的操作，请先处理审批。'
               chatStore.updateLastMessage('当前会话有待审批操作，请先处理。')
+              pushResponse('当前会话有待审批操作，请先处理。')
               interrupt.value = null
               void restorePendingInterrupt(sessionId)
               return
@@ -236,7 +461,10 @@ async function runStream(
               return
             }
             errorMessage.value = event.content || '生成失败，请稍后重试'
-            if (!answer) chatStore.updateLastMessage('生成失败，请稍后重试。')
+            if (!answer) {
+              chatStore.updateLastMessage('生成失败，请稍后重试。')
+              pushResponse('生成失败，请稍后重试。')
+            }
             return
           }
 
@@ -250,13 +478,17 @@ async function runStream(
   } catch (error) {
     if (!isAbortError(error) && !current.signal.aborted) {
       errorMessage.value = error instanceof Error ? error.message : '请求失败，请稍后重试'
-      if (!answer) chatStore.updateLastMessage('网络异常，请稍后重试。')
+      if (!answer) {
+        chatStore.updateLastMessage('网络异常，请稍后重试。')
+        pushResponse('网络异常，请稍后重试。')
+      }
     }
   } finally {
     if (controller === current) {
       controller = null
       streaming.value = false
     }
+    chatStore.setLastMessageTimeline(currentTimelineSnapshot())
     await scrollToBottom()
     chatStore.touchSession(sessionId, { updated_at: new Date().toISOString() })
     void chatStore.loadSessions()
@@ -277,13 +509,16 @@ async function send(text: string = inputMessage.value) {
     }
 
     lastQuery.value = content
-    thinkingEvents.value = []
+    activityEvents.value = []
+    activitySequence = 0
     thinkingOpen.value = true
+    collapsedToolCards.value = new Set()
     errorMessage.value = ''
     interrupt.value = null
 
     chatStore.appendMessage({ role: 'user', content })
     chatStore.appendMessage({ role: 'assistant', content: '' })
+    liveTimelineMessageIndex.value = chatStore.messages.length - 1
     inputMessage.value = ''
     await scrollToBottom()
 
@@ -302,6 +537,7 @@ function stopStreaming() {
   const last = chatStore.messages[chatStore.messages.length - 1]
   if (last?.role === 'assistant' && !last.content) {
     chatStore.updateLastMessage('已停止生成。')
+    pushResponse('已停止生成。')
   }
   cancelStream()
 }
@@ -311,8 +547,12 @@ async function retryLast() {
   const sessionId = chatStore.activeId
   if (!sessionId || !lastQuery.value || streaming.value) return
   chatStore.updateLastMessage('')
-  thinkingEvents.value = []
+  chatStore.setLastMessageTimeline([])
+  activityEvents.value = []
+  activitySequence = 0
   thinkingOpen.value = true
+  collapsedToolCards.value = new Set()
+  liveTimelineMessageIndex.value = chatStore.messages.length - 1
   errorMessage.value = ''
   interrupt.value = null
   await runStream(sessionId, (handlers, signal) =>
@@ -378,7 +618,9 @@ function reset() {
 
     <!-- 欢迎态：头像、标题与快捷问题 -->
     <div v-else-if="!hasConversation" class="welcome">
-      <span class="avatar"><img src="../assets/AIchaticon/ic_gallery_discover.svg" alt="AI 助手" /></span>
+      <span class="avatar"
+        ><img src="../assets/AIchaticon/ic_gallery_discover.svg" alt="AI 助手"
+      /></span>
       <h1 class="title">你好！我是你的AI助手，有什么可以帮你的？</h1>
       <div class="suggestions">
         <button
@@ -395,64 +637,153 @@ function reset() {
 
     <!-- 对话态：消息列表，用户气泡右对齐、助手气泡左对齐 -->
     <div v-else class="messages">
-      <!-- 思考过程：流式期间实时追加，可折叠 -->
-      <div v-if="thinkingEvents.length" class="thinking">
-        <button
-          class="thinking-head"
-          type="button"
-          :aria-expanded="thinkingOpen"
-          @click="thinkingOpen = !thinkingOpen"
+      <template v-for="(message, index) in messages" :key="index">
+        <!-- 当前 Agent 轮次：思考、工具和回答片段按事件顺序组成时间线 -->
+        <div
+          v-if="
+            message.role === 'assistant' &&
+            (index === liveTimelineMessageIndex || Boolean(message.timeline?.length))
+          "
+          class="message assistant"
         >
-          <span class="thinking-status" :class="{ active: streaming }"></span>
-          <span class="thinking-title">思考过程</span>
-          <span class="thinking-count">{{ thinkingEvents.length }}</span>
-          <svg
-            class="chevron"
-            :class="{ open: thinkingOpen }"
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            aria-hidden="true"
-          >
-            <path
-              d="m6 9 6 6 6-6"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-        </button>
-        <div v-if="thinkingOpen" class="thinking-list">
-          <div v-for="(item, index) in thinkingEvents" :key="index" class="thinking-item">
-            <span class="thinking-stage">{{ stageLabel(item.stage) }}</span>
-            <p class="thinking-content">{{ item.content }}</p>
+          <span class="bubble-avatar assistant-avatar">
+            <img :src="robotIcon" alt="AI 助手" />
+          </span>
+          <div class="agent-timeline">
+            <template v-for="entry in messageTimelineEntries(message, index)" :key="entry.key">
+              <div v-if="entry.kind === 'thought'" class="thinking">
+                <button
+                  class="thinking-head"
+                  type="button"
+                  :aria-expanded="thinkingOpen"
+                  @click="thinkingOpen = !thinkingOpen"
+                >
+                  <span class="thinking-status" :class="{ active: streaming }"></span>
+                  <span class="thinking-title">思考过程</span>
+                  <span class="thinking-count">{{ entry.items.length }}</span>
+                  <svg
+                    class="chevron"
+                    :class="{ open: thinkingOpen }"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="m6 9 6 6 6-6"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </button>
+                <div v-if="thinkingOpen" class="thinking-list">
+                  <div
+                    v-for="(item, itemIndex) in entry.items"
+                    :key="itemIndex"
+                    class="thinking-item"
+                  >
+                    <span class="thinking-stage">{{ stageLabel(item.stage) }}</span>
+                    <p class="thinking-content">{{ item.content }}</p>
+                  </div>
+                </div>
+              </div>
+
+              <article v-else-if="entry.kind === 'tool'" class="tool-card">
+                <button
+                  type="button"
+                  class="tool-card-head"
+                  :aria-expanded="isToolCardOpen(entry.tool.key)"
+                  @click="toggleToolCard(entry.tool.key)"
+                >
+                  <span class="tool-name">
+                    <span class="tool-icon" aria-hidden="true">⌘</span>
+                    {{ entry.tool.tool }}
+                  </span>
+                  <span class="tool-head-right">
+                    <span class="tool-status" :class="entry.tool.status">
+                      {{ toolStatusLabel(entry.tool.status) }}
+                    </span>
+                    <svg
+                      class="tool-chevron"
+                      :class="{ open: isToolCardOpen(entry.tool.key) }"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="m6 9 6 6 6-6"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
+                    </svg>
+                  </span>
+                </button>
+                <div v-if="isToolCardOpen(entry.tool.key)" class="tool-card-body">
+                  <div v-if="entry.tool.input !== undefined" class="tool-section">
+                    <span class="tool-section-label">输入</span>
+                    <pre>{{ formatToolPayload(entry.tool.input) }}</pre>
+                  </div>
+                  <div v-if="entry.tool.output !== undefined" class="tool-section">
+                    <span class="tool-section-label">输出</span>
+                    <pre>{{ formatToolPayload(entry.tool.output) }}</pre>
+                  </div>
+                  <div v-if="entry.tool.error" class="tool-section error">
+                    <span class="tool-section-label">错误</span>
+                    <pre>{{ entry.tool.error }}</pre>
+                  </div>
+                </div>
+              </article>
+
+              <div
+                v-else
+                class="bubble markdown-body timeline-response"
+                v-html="markdownToHtml(entry.content)"
+              ></div>
+            </template>
+            <p
+              v-if="
+                streaming &&
+                index === liveTimelineMessageIndex &&
+                !messageTimelineEntries(message, index).length
+              "
+              class="bubble typing"
+              aria-label="AI 正在回答"
+            >
+              <span></span><span></span><span></span>
+            </p>
           </div>
         </div>
-      </div>
 
-      <div
-        v-for="(message, index) in messages"
-        :key="index"
-        class="message"
-        :class="message.role"
-      >
-        <span v-if="message.role === 'assistant'" class="bubble-avatar assistant-avatar">
-          <img :src="robotIcon" alt="AI 助手" />
-        </span>
-        <p v-if="message.content" class="bubble">{{ message.content }}</p>
-        <p
-          v-else-if="streaming && index === messages.length - 1"
-          class="bubble typing"
-          aria-label="AI 正在回答"
-        >
-          <span></span><span></span><span></span>
-        </p>
-        <span v-if="message.role === 'user'" class="bubble-avatar user-avatar">
-          <img :src="userIcon" alt="用户" />
-        </span>
-      </div>
+        <!-- 已完成的历史轮次使用普通消息气泡 -->
+        <div v-else class="message" :class="message.role">
+          <span v-if="message.role === 'assistant'" class="bubble-avatar assistant-avatar">
+            <img :src="robotIcon" alt="AI 助手" />
+          </span>
+          <div
+            v-if="message.content && message.role === 'assistant'"
+            class="bubble markdown-body"
+            v-html="markdownToHtml(message.content)"
+          ></div>
+          <p v-else-if="message.content" class="bubble">{{ message.content }}</p>
+          <p
+            v-else-if="streaming && index === messages.length - 1"
+            class="bubble typing"
+            aria-label="AI 正在回答"
+          >
+            <span></span><span></span><span></span>
+          </p>
+          <span v-if="message.role === 'user'" class="bubble-avatar user-avatar">
+            <img :src="userIcon" alt="用户" />
+          </span>
+        </div>
+      </template>
 
       <!-- 工具执行审批 -->
       <div v-if="interrupt" class="interrupt-card">
@@ -755,6 +1086,133 @@ function reset() {
   }
 }
 
+.tool-card {
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background-color: var(--bg-card);
+}
+
+.tool-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  background-color: var(--bg-soft);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--bg-hover);
+  }
+}
+
+.tool-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: 'Noto Sans SC', sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+.tool-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.tool-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.tool-chevron {
+  color: var(--text-muted);
+  transition: transform 0.2s;
+  transform: rotate(-90deg);
+
+  &.open {
+    transform: rotate(0);
+  }
+}
+
+.tool-status {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-family: 'Noto Sans SC', sans-serif;
+  font-size: 11px;
+  line-height: 18px;
+
+  &.running {
+    background-color: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  &.success {
+    background-color: rgba(34, 197, 94, 0.14);
+    color: #16a34a;
+  }
+
+  &.error {
+    background-color: rgba(245, 108, 108, 0.14);
+    color: var(--danger);
+  }
+}
+
+.tool-section {
+  padding: 9px 12px 0;
+
+  &:last-child {
+    padding-bottom: 10px;
+  }
+
+  &.error pre {
+    color: var(--danger);
+  }
+
+  .tool-section-label {
+    display: block;
+    margin-bottom: 4px;
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  pre {
+    max-height: 180px;
+    margin: 0;
+    overflow: auto;
+    padding: 8px 10px;
+    border-radius: 7px;
+    background-color: var(--bg-soft);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.55;
+    color: var(--text-secondary);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+}
+
+.tool-card-body {
+  border-top: 1px solid var(--border-color);
+}
+
 /* 对话态消息列表 */
 .messages {
   flex: 1;
@@ -786,6 +1244,150 @@ function reset() {
         border: 1px solid var(--border-color);
         color: var(--text-primary);
         border-radius: 18px 18px 18px 4px;
+      }
+
+      .agent-timeline {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        gap: 10px;
+        min-width: 0;
+        max-width: 75%;
+
+        .bubble {
+          max-width: 100%;
+        }
+      }
+
+      .markdown-body {
+        white-space: normal;
+
+        :deep(> :first-child) {
+          margin-top: 0;
+        }
+
+        :deep(> :last-child) {
+          margin-bottom: 0;
+        }
+
+        :deep(p) {
+          margin: 0 0 0.75em;
+          line-height: 1.7;
+        }
+
+        :deep(h1),
+        :deep(h2),
+        :deep(h3),
+        :deep(h4) {
+          margin: 1em 0 0.5em;
+          line-height: 1.35;
+          color: var(--text-primary);
+        }
+
+        :deep(h1) {
+          font-size: 1.35em;
+        }
+
+        :deep(h2) {
+          font-size: 1.2em;
+        }
+
+        :deep(h3),
+        :deep(h4) {
+          font-size: 1.05em;
+        }
+
+        :deep(ul),
+        :deep(ol) {
+          margin: 0.5em 0 0.8em;
+          padding-left: 1.5em;
+        }
+
+        :deep(li) {
+          margin: 0.25em 0;
+          line-height: 1.65;
+        }
+
+        :deep(li > p) {
+          margin: 0.25em 0;
+        }
+
+        :deep(blockquote) {
+          margin: 0.8em 0;
+          padding: 0.35em 0.8em;
+          border-left: 3px solid var(--accent);
+          background-color: var(--bg-soft);
+          color: var(--text-secondary);
+        }
+
+        :deep(a) {
+          color: var(--accent);
+          text-decoration: none;
+          overflow-wrap: anywhere;
+
+          &:hover {
+            text-decoration: underline;
+          }
+        }
+
+        :deep(code) {
+          padding: 0.12em 0.35em;
+          border-radius: 4px;
+          background-color: var(--bg-soft);
+          font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+          font-size: 0.88em;
+        }
+
+        :deep(pre) {
+          margin: 0.8em 0;
+          overflow-x: auto;
+          padding: 12px 14px;
+          border: 1px solid var(--border-color);
+          border-radius: 8px;
+          background-color: var(--bg-soft);
+          line-height: 1.55;
+
+          code {
+            padding: 0;
+            background: transparent;
+            font-size: 0.86em;
+          }
+        }
+
+        :deep(table) {
+          display: block;
+          width: max-content;
+          max-width: 100%;
+          margin: 0.8em 0;
+          overflow-x: auto;
+          border-collapse: collapse;
+          font-size: 0.92em;
+        }
+
+        :deep(th),
+        :deep(td) {
+          padding: 7px 10px;
+          border: 1px solid var(--border-color);
+          text-align: left;
+          vertical-align: top;
+        }
+
+        :deep(th) {
+          background-color: var(--bg-soft);
+          font-weight: 600;
+        }
+
+        :deep(hr) {
+          margin: 1em 0;
+          border: 0;
+          border-top: 1px solid var(--border-color);
+        }
+
+        :deep(img) {
+          max-width: 100%;
+          height: auto;
+          border-radius: 8px;
+        }
       }
     }
   }

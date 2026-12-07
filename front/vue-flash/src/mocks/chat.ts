@@ -8,7 +8,7 @@ import type {
   ChatSSEEvent,
 } from '@/types'
 
-export const MOCK_CHAT_ENABLED = true
+export const MOCK_CHAT_ENABLED = false
 
 interface MockMessage {
   role: 'user' | 'assistant'
