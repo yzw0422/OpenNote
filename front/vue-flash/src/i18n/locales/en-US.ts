@@ -292,6 +292,7 @@ export default {
     aliases: 'Aliases',
     sources: 'Sources',
     noSources: 'No sources',
+    sourcesLoadFailed: 'Sources failed to load; entity details are still available',
     noteSource: 'Note',
     docSource: 'Document',
     deleteEntity: 'Delete entity',

@@ -27,6 +27,7 @@ from app.core.success_response import success_response
 from app.rag.agentic_rag.service import AgenticRagService
 from app.schema.models import QueryRequest, ReorderRequest, ReorderResponse, SessionResponse
 from app.services import session_manager as sm
+from app.services.chat_timeline import append_timeline_event
 from app.utils.auth_utils import get_current_user_id
 
 chat_router = APIRouter(prefix="/chat",tags=["chat"])
@@ -79,10 +80,12 @@ async def query_stream(
         """实时转发 Agentic RAG 思考事件，再转发 Agent 流式响应"""
         from app.core.logger_handler import logger
         rag_context = ""
+        timeline: list[dict] = []
         thinking_queue = asyncio.Queue()
         rag_done = object()
 
         async def thinking_callback(data:dict):
+            append_timeline_event(timeline, data)
             await thinking_queue.put(data)
 
         async def run_rag():
@@ -98,12 +101,14 @@ async def query_stream(
         rag_task = asyncio.create_task(run_rag())
         try:
             # 先发占位符号
-            yield _sse({
+            placeholder = {
                 "type":"thinking",
                 "stage":"agentic_plan",
                 "content":"正在规划检索策略",
                 "details":{"placeholder":True},
-            })
+            }
+            append_timeline_event(timeline, placeholder)
+            yield _sse(placeholder)
 
             while True:
                 if await http_request.is_disconnected():
@@ -129,6 +134,7 @@ async def query_stream(
                 rag_context=rag_context,
                 rag_searched_queries=searched_queries,
                 is_disconnected=http_request.is_disconnected,
+                initial_timeline=timeline,
             ):
                 yield chunk
         finally:
@@ -222,9 +228,18 @@ async def get_approval(session_id:str,user_id:str=Depends(get_current_user_id)):
 @chat_router.get('/session/{session_id}',response_model=SessionResponse)
 async def get_session(session_id:str,user_id:str=Depends(get_current_user_id),router_service=Depends(get_router_service)):
     """返回会话详情,使用user_id 验证"""
-    history = await sm.session_manager.get_history(session_id,user_id)
+    session_data = await sm.session_manager.get_session(session_id,user_id)
+    history = session_data.get("history",[])
     pending_run_id = await get_active_pending_run_id(session_id,user_id)
-    return success_response(message="获取成功",data=SessionResponse(history=history,session_id=session_id,pending_run_id=pending_run_id))
+    return success_response(
+        message="获取成功",
+        data=SessionResponse(
+            history=history,
+            session_id=session_id,
+            pending_run_id=pending_run_id,
+            timelines=session_data.get("timelines",[]),
+        ),
+    )
 
 @chat_router.post('/session')
 async def create_session(

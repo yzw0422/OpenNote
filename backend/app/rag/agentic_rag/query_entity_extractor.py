@@ -54,7 +54,7 @@ class QueryEntityExtractor:
     def _load_prompt()->str:
         try:
             from app.utils.prompt_loader import load_prompt
-            return load_prompt("query_entity_extractor_prompt")
+            return load_prompt("query_entity_extraction_prompt")
         except Exception as e:
             return "Return only a JSON array of entity names from the question. Question: {query}"
     @classmethod

@@ -32,7 +32,6 @@ from langgraph.runtime import Runtime
 
 from app.agent.agent_tools import get_thinking_callback_from_context
 from app.core.logger_handler import logger
-from torch.distributed.pipelining import stage
 
 
 def _describe_create_note(tool_call,state,runtime):
@@ -79,18 +78,19 @@ def log_after_model(state: AgentState,runtime: Runtime):
   """模型调用后执行此函数"""
   logger.info(f"[after_model] 模型调用后，输出：{_messages_summary(state.get('messages',[]))}")
 
-def _extract_usage(response:dict)->dict|None:
+def _extract_usage(response)->dict|None:
   """从模型调用响应中提取 token 用量统计"""
-  messages = response.get("result")
+  messages = response.get("result") if isinstance(response,dict) else getattr(response,"content",None)
   if not messages:
     return None
-  usage = getattr(messages[0],"usage_metadata",None)
+  first = messages[0] if isinstance(messages,list) and messages else messages
+  usage = getattr(first,"usage_metadata",None)
   if not usage:
     return None
   return {
-    "input_token":usage.get("input_token"),
-    "output_token":usage.get("output_token"),
-    "total_token":usage.get("total_token"),
+    "input_token":usage.get("input_tokens"),
+    "output_token":usage.get("output_tokens"),
+    "total_token":usage.get("total_tokens"),
   }
 async def _push_thinking(stage:str,content:str,details:dict):
   """经过 contextvar 回调推送thinking事件"""
@@ -103,7 +103,7 @@ async def _push_thinking(stage:str,content:str,details:dict):
     "content":content,
     "details":details,
   })
-  if inspect.iscoroutine(callback):
+  if inspect.iscoroutine(result):
     await result
 
 @wrap_model_call
@@ -142,10 +142,10 @@ async def tool_call_hook(request,handler):
 def get_middleware(approval_tools:dict|None=None):
   """返回本模块的所有中间件（自定义钩子+官方中间件+HITL 审批中间件）"""
   middleware = [
+    log_before_agent,
     log_after_agent,
-    log_after_model,
     log_before_model,
-    log_after_agent,
+    log_after_model,
     tool_call_hook,
     model_call_hook
   ]

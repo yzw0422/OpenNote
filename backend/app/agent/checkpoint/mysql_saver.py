@@ -102,21 +102,21 @@ class MySQLCheckpointSaver(BaseCheckpointSaver):
 
         async with self.session_factory() as session:
             if checkpoint_id:
-                rows = await session.execute(
+                rows = (await session.execute(
                     text(
                         f"select {_CHECKPOINT_COLS} from agent_checkpoints "
-                        "where thread_id = :thread_id and checkpoint_ns = :checkpoint_ns and checkpoint_id = :checkpoint_id ",
-                        {"thread_id": thread_id, "checkpoint_ns": checkpoint_ns, "checkpoint_id": checkpoint_id}
-                    )
-                ).fetchall()
+                        "where thread_id = :thread_id and checkpoint_ns = :checkpoint_ns and checkpoint_id = :checkpoint_id "
+                    ),
+                    {"thread_id": thread_id, "checkpoint_ns": checkpoint_ns, "checkpoint_id": checkpoint_id}
+                )).fetchall()
             else:
-                rows = await session.execute(
+                rows = (await session.execute(
                     text(
                         f"select {_CHECKPOINT_COLS} from agent_checkpoints "
-                        "where thread_id = :thread_id and checkpoint_ns = :checkpoint_ns ",
-                        {"thread_id": thread_id, "checkpoint_ns": checkpoint_ns}
-                    )
-                )
+                        "where thread_id = :thread_id and checkpoint_ns = :checkpoint_ns "
+                    ),
+                    {"thread_id": thread_id, "checkpoint_ns": checkpoint_ns}
+                )).fetchall()
             if not rows:
                 return None
             row = rows[0]
@@ -131,15 +131,13 @@ class MySQLCheckpointSaver(BaseCheckpointSaver):
                         "checkpoint_id": cid,
                     }
                 }
-            writes = (
-                await session.execute(
-                    text(
-                        "select task_id,channel,type,value from agent_checkpoint_writes "
-                        "where thread_id = :thread_id and checkpoint_ns = :checkpoint_ns and checkpoint_id = :checkpoint_id ",
-                        {"thread_id": tid, "checkpoint_ns": checkpoint_ns, "checkpoint_id": cid}
-                    )
-                ).fetchall()
-            )
+            writes = (await session.execute(
+                text(
+                    "select task_id,channel,type,value from agent_checkpoint_writes "
+                    "where thread_id = :thread_id and checkpoint_ns = :checkpoint_ns and checkpoint_id = :checkpoint_id "
+                ),
+                {"thread_id": tid, "checkpoint_ns": checkpoint_ns, "checkpoint_id": cid}
+            )).fetchall()
         parent_config = None
         if parent_cid:
             parent_config = {
@@ -179,12 +177,11 @@ class MySQLCheckpointSaver(BaseCheckpointSaver):
             where += " and checkpoint_id<:bid"
             params["bid"] = bid
         sql = (
-            f"select {_CHECKPOINT_COLS} from agent_checkpoints {where}"
+            f"select {_CHECKPOINT_COLS} from agent_checkpoints {where} "
             "order by checkpoint_id desc"
         )
         if limit:
-            sql += f" limit :lim"
-            params["lim"] = limit
+            sql += f" limit {int(limit)}"
 
         async with self.session_factory() as session:
             rows = await session.execute(text(sql),params).fetchall()
@@ -224,7 +221,7 @@ class MySQLCheckpointSaver(BaseCheckpointSaver):
         sql_cp,_=await self._sql(upsert=True)
         thread_id = str(config["configurable"]['thread_id'])
         checkpoint_ns = str(config["configurable"].get('checkpoint_ns', ""))
-        type_,serialized = self.serde.dumps_typed(checkpoint_ns)
+        type_,serialized = self.serde.dumps_typed(checkpoint)
         serialized_metadata = json.dumps(
             get_checkpoint_metadata(config,metadata),ensure_ascii=False
         ).encode("utf-8","ignore")
@@ -236,7 +233,7 @@ class MySQLCheckpointSaver(BaseCheckpointSaver):
                     "checkpoint_ns": checkpoint_ns,
                     "checkpoint_id": checkpoint['id'],
                     "parent_checkpoint_id": config['configurable'].get('checkpoint_id', None),
-                    "type_": type_,
+                    "type": type_,
                     "checkpoint": serialized,
                     "metadata": serialized_metadata,
                 }
@@ -269,7 +266,7 @@ class MySQLCheckpointSaver(BaseCheckpointSaver):
                 *self.serde.dumps_typed(value),
             ) for idx,(channel,value) in enumerate(writes)
         ]
-        async with self.session_factory as session:
+        async with self.session_factory() as session:
             for params in rows:
                 await session.execute(
                     text(sql_wr),
@@ -298,10 +295,8 @@ class MySQLCheckpointSaver(BaseCheckpointSaver):
             )
             await session.execute(
                 text(
-                    "DELETE FROM agent_writes WHERE thread_id=:tid "
+                    "DELETE FROM agent_checkpoint_writes WHERE thread_id=:tid "
                 ),
                 {"tid": str(thread_id)}
             )
             await session.commit()
-
-

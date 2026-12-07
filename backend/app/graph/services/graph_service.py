@@ -48,6 +48,18 @@ def content_hash(content:str)->str:
     return hashlib.md5((content or "").encode("utf-8")).hexdigest()
 
 
+def document_body_from_payload(payload: dict) -> str:
+    """文档任务通常只携带预切片 chunks，抽取前需还原为完整正文。"""
+    body = payload.get("text", "")
+    if body:
+        return body
+    return "\n\n".join(
+        str(chunk.get("text", ""))
+        for chunk in payload.get("chunks", [])
+        if isinstance(chunk, dict) and chunk.get("text")
+    )
+
+
 async def _type_name_to_id(store,user_id:str)->dict[str,str]:
     """
     把LLM 返回的语义类型名 （person/tech/concept/...） 映射到类型id.
@@ -599,7 +611,7 @@ async def process_task(task_id:str,run_token:str|None = None)->bool:
             payload = {}
         if source_type=="doc":
             chunks = payload.get("chunks",[])
-            body = payload.get("text","")
+            body = document_body_from_payload(payload)
         else:
             # 笔记：优先用入队时的正文（与 content_hash 一致）: force 重抽payload为空 -> 管线读 Note表最新内容
             body = payload.get("text","")

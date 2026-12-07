@@ -1,6 +1,6 @@
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 class QueryRequest(BaseModel):
     """查询请求"""
@@ -18,6 +18,7 @@ class SessionResponse(BaseModel):
     session_id: str|None
     pending_run_id: str | None = None
     history : list[tuple[str,str]]
+    timelines: list[list[dict[str,Any]]] = Field(default_factory=list)
 
 class AgentStep(BaseModel):
     """agent执行步骤模型"""

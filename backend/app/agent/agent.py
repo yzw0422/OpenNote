@@ -35,12 +35,12 @@ from app.agent.agent_tools import (
 )
 from app.agent.agent_middleware import DEFAULT_APPROVAL_TOOLS, get_middleware
 from app.agent.agent_rag_tool import init_rag_guard, search_rag
+from app.services.chat_timeline import append_timeline_event
 from app.agent.checkpoint.mysql_saver import MySQLCheckpointSaver
 from app.core.logger_handler import logger
 from app.services import session_manager as sm
 from app.utils.prompt_loader import load_prompt
 from app.services.session_lock import get_session_lock
-from timm.utils import CheckpointSaver
 
 
 class AgentFactory:
@@ -70,10 +70,10 @@ class AgentFactory:
         :param approval_tools: HITL审批工具
         """
         self.model = model
-        self.api_key = api_key or settings.CHAT_API_KEY or None
-        self.default_tools = default_tools or []
-        self.default_middleware = default_middleware or []
-        self.default_system_prompt = default_system_prompt or ""
+        self.api_key = api_key or settings.OPENAI_API_KEY or None
+        self.default_tools = default_tools or self._get_default_tools()
+        self.default_middleware = default_middleware or self._get_default_middleware()
+        self.default_system_prompt = default_system_prompt or self._get_default_system_prompt()
         self.approval_tools = approval_tools or DEFAULT_APPROVAL_TOOLS
 
     @staticmethod
@@ -90,7 +90,7 @@ class AgentFactory:
                 get_note_stats_tool,
                 search_notes_tool
             ]
-    def _get_default_middleware(self)->list[BaseTool]:
+    def _get_default_middleware(self)->list:
         """获取默认中间件列表"""
         try:
             from app.agent.agent_middleware import get_middleware
@@ -145,7 +145,7 @@ def get_checkpoint():
     global _checkpointer
     if _checkpointer is None:
         from app.db.db_config import AsyncSessionLocal
-        _checkpointer = MySQLCheckpointSaver(session_factory=AsyncSessionLocal())
+        _checkpointer = MySQLCheckpointSaver(session_factory=AsyncSessionLocal)
     return _checkpointer
 agent_factory = AgentFactory()
 def reset_checkpoint():
@@ -279,7 +279,7 @@ def _interrupt_payload(snapshot)->dict|None:
     """从aget_state 快照中提取HITL 中断负载."""
     for interrupt in getattr(snapshot,"interrupts",[]) or ():
         value = getattr(interrupt,"value",None)
-        if isinstance(value,dict) and "action_request" in value:
+        if isinstance(value,dict) and "action_requests" in value:
             return value
     return None
 
@@ -290,7 +290,7 @@ def _extract_interrupted_payload(value)->dict|None:
         if isinstance(candidate,tuple) and len(candidate)==2:
             candidate=candidate[1]
         inner = getattr(candidate,"value",candidate)
-        if isinstance(inner,dict) and "action_request" in inner:
+        if isinstance(inner,dict) and "action_requests" in inner:
             return inner
     return None
 
@@ -331,7 +331,7 @@ def _write_have_interrupt(pending_writes):
     for entry in (pending_writes or []):
         if len(entry)<3:
             continue
-        if entry[0]=="__interrupt__":
+        if entry[1]=="__interrupt__":
             return True
     return False
 
@@ -467,30 +467,41 @@ async def _client_disconnected(check:Callable[[],Awaitable[bool]]|None)->bool:
     except RuntimeError:
         return False
 
-async def _emit_agent_event(agent,inputs,config,thinking_queue,full_response):
+def _tool_call_id(event:dict,event_data:dict)->str|None:
+    """统一工具事件 ID：优先模型 tool_call_id，其次 LangChain run_id。"""
+    value = event_data.get("tool_call_id")
+    tool_call = event_data.get("tool_call")
+    if not value and isinstance(tool_call,dict):
+        value = tool_call.get("id")
+    if not value:
+        value = event.get("run_id")
+    return str(value) if value else None
+
+async def _emit_agent_event(agent,inputs,config,thinking_queue,full_response,timeline):
     """执行 astream_event 并转发thinking/response 事件
     返回 （interrupted_payload_or_None,error_str_or_None）
     - 正常结束：检测 aget_state 的interrupts 负载，返回负载或者None
     - 异常结束：返回错误信息
     """
     async def emit_thinking(stage,content,details):
+        event = {
+            "type":"thinking",
+            "stage":stage,
+            "content":content,
+            "details":details,
+        }
+        append_timeline_event(timeline,event)
         callback = get_thinking_callback_from_context()
         if callback is None:
             return
-        result = callback(
-            {
-                "type":"thinking",
-                "stage":stage,
-                "content":content,
-                "details":details,
-            }
-        )
+        result = callback(event)
         if inspect.isawaitable(result):
             await result
     async def emit_response(content:str):
         if not content:
             return
         full_response.append(content)
+        append_timeline_event(timeline,{"type":"response","content":content})
         await thinking_queue.put({"type":"response","content":content})
     try:
         async for event in agent.astream_events(inputs,config=config,version="v2"):
@@ -509,20 +520,39 @@ async def _emit_agent_event(agent,inputs,config,thinking_queue,full_response):
                     text = "".join(item.get("text","") for item in content if isinstance(item,dict))
                     await emit_response(text)
             elif event_type=="on_tool_start":
-                    tool=event_data.get("name","unknown_tool")
-                    await emit_thinking("tool_start",f"正在调用 {tool}",
-                                        {"tool":tool,"tool_input":event_data.get("input")})
+                tool=event.get("name","unknown_tool")
+                tool_call_id=_tool_call_id(event,event_data)
+                await emit_thinking("tool_start",f"正在调用 {tool}",
+                                    {
+                                        "tool":tool,
+                                        "tool_call_id":tool_call_id,
+                                        "tool_input":event_data.get("input"),
+                                    })
             elif event_type=="on_tool_end":
-                    tool=event_data.get("name","unknown_tool")
-                    tool_output = event_data.get("output")
-                    if isinstance(tool_output,BaseMessage):
-                        tool_output=tool_output.content
-                    await emit_thinking("tool_end",f"{tool} 已完成",{"tool":tool,"tool_output":tool_output})
+                tool=event.get("name","unknown_tool")
+                tool_call_id=_tool_call_id(event,event_data)
+                tool_output = event_data.get("output")
+                if isinstance(tool_output,BaseMessage):
+                    tool_output=_content_to_text(tool_output.content)
+                await emit_thinking("tool_end",f"{tool} 已完成",{
+                    "tool":tool,
+                    "tool_call_id":tool_call_id,
+                    "tool_output":tool_output,
+                })
+            elif event_type=="on_tool_error":
+                tool=event.get("name","unknown_tool")
+                tool_call_id=_tool_call_id(event,event_data)
+                error=event_data.get("error",event_data.get("message","工具执行失败"))
+                await emit_thinking("tool_error",f"{tool} 执行失败",{
+                    "tool":tool,
+                    "tool_call_id":tool_call_id,
+                    "error":str(error),
+                })
             elif event_type == "on_chat_model_end":
                 # 非流式/假模型不产生 on_chat_model_stream，这里兜底收割最终文本；
                 # 真实流式模型已逐块累积（full_response 非空）则跳过，避免重复。
-                    if not full_response:
-                        await emit_response(_message_text(event_data.get("output")))
+                if not full_response:
+                    await emit_response(_message_text(event_data.get("output")))
         # 结束后检查中断点：以 interrupts 负载判断是否中断
         snapshot = await agent.aget_state(config)
         return _interrupt_payload(snapshot),None
@@ -536,6 +566,7 @@ async def get_agent_stream_response(
         custom_tools:list[BaseTool]=None,
         rag_context:str="",
         rag_searched_queries:list[str]|None=None,
+        initial_timeline:list[dict]|None=None,
         is_disconnected:Callable[[],Awaitable[bool]]|None=None,
         **kwargs
 )->AsyncGenerator:
@@ -550,6 +581,7 @@ async def get_agent_stream_response(
       生成器的存活期：客户端中途断开把生成器关掉，也不会提前放锁。
     """
     thinking_queue = asyncio.Queue()
+    timeline = list(initial_timeline or [])
     agent_result_holder = {"interrupt":None,"error":None}
     agent_done = asyncio.Event()
     run_id = str(uuid.uuid4())
@@ -588,7 +620,9 @@ async def get_agent_stream_response(
                     full_response=[]
                     inputs ={"messages":[*chat_history,HumanMessage(content=query)]}
                     config = _thread_config(run_id)
-                    interrupted,error = await _emit_agent_event(agent,inputs,config,thinking_queue,full_response)
+                    interrupted,error = await _emit_agent_event(
+                        agent,inputs,config,thinking_queue,full_response,timeline
+                    )
                     if error:
                         agent_result_holder['error']=error
                         return
@@ -603,12 +637,17 @@ async def get_agent_stream_response(
                                 await get_checkpoint().adelete_thread(pending)
                             except Exception as e:
                                 logger.warning(f"删除历史 pending {pending} 失败：{str(e)}")
+                        await sm.session_manager.set_pending_timeline(
+                            session_id,user_id,run_id,timeline
+                        )
                         await sm.session_manager.set_pending_run_id(session_id,user_id,run_id)
                         return
                     response = "".join(full_response) if full_response else "抱歉，我无法回答您的问题"
                     agent_result_holder['response']=response
                     #正常完成
-                    await sm.session_manager.add_message(session_id,user_id,query,response)
+                    await sm.session_manager.add_message(
+                        session_id,user_id,query,response,timeline=timeline
+                    )
                 finally:
                     # 孤儿清理：仅无中断且非 PENDING_EXISTS 守卫时删除本 run 的 thread。
                     # 中断已记录 → 永不删除（pending 指向它）；守卫路径未产生 thread 内容 → 跳过。
@@ -693,6 +732,7 @@ async def get_agent_resume_stream_response(
     """
 
     thinking_queue = asyncio.Queue()
+    timeline: list[dict] = []
     agent_result_holder = {"interrupt":None,"error":None}
     agent_done = asyncio.Event()
 
@@ -709,6 +749,11 @@ async def get_agent_resume_stream_response(
                 if pending!=run_id:
                     agent_result_holder['error'] = "RESUME_MISMATCH"
                     return
+                timeline.extend(
+                    await sm.session_manager.get_pending_timeline(
+                        session_id,user_id,run_id
+                    )
+                )
                 # 已完成重放保护：审批完成后 thread 被保留供查看，同一run再次
                 # resume 不得重复执行工具/镜像落库。saver不可读时放行。
                 saver = get_checkpoint()
@@ -737,7 +782,7 @@ async def get_agent_resume_stream_response(
                 command = Command(resume={"decisions":decision_payloads})
                 full_response = []
                 interrupted,error = await _emit_agent_event(
-                    agent,command,config,thinking_queue,full_response
+                    agent,command,config,thinking_queue,full_response,timeline
                 )
                 if error:
                     agent_result_holder['error'] = error
@@ -752,9 +797,12 @@ async def get_agent_resume_stream_response(
                 messages = (snapshot.values or {}).get('messages',[]) or []
                 query = await _last_human_query(messages)
                 response = "".join(full_response) if full_response else "抱歉，我无法回答您的问题"
-                await sm.session_manager.add_message(session_id,user_id,query or "未知问题",response)
+                await sm.session_manager.add_message(
+                    session_id,user_id,query or "未知问题",response,timeline=timeline
+                )
                 agent_result_holder['response'] = response
                 await sm.session_manager.set_pending_run_id(session_id,user_id,None)
+                await sm.session_manager.clear_pending_timeline(session_id,user_id)
 
         except Exception as e:
             logger.error(f'恢复Agent运行时出错：{str(e)}')
@@ -802,4 +850,3 @@ async def get_agent_resume_stream_response(
         yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
     finally:
         await _cancel_background_task(agent_task)
-

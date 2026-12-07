@@ -352,17 +352,17 @@ class Neo4jGraphStore(GraphStore):
     async def get_entity_sources(self,user_id:str,entity_id:str)->list[EntityNoteLink]:
         """反查实体的来源关联（Note/Doc -> MENTIONs）,context JSON还原成list[dict]"""
         rows = await self._run(
-            "MATCH (src) -[m:MENTIONS]->-(e:Entity {id:$eid,user_id:$user_id})"
-            "where m.user_id = $user_id and src.user_id = $user_id and (src:Note or src:Doc)"
+            "MATCH (src)-[m:MENTIONS]->(e:Entity {id:$eid,user_id:$user_id}) "
+            "WHERE src.user_id = $user_id AND (src:Note OR src:Doc) "
             "RETURN src.id as source_id,labels(src) as labels,"
             "src.title as title,src.filename as filename,"
-            "m.mention_count as mention_count,m.context_json as context_json",
+            "m.mention_count as mention_count,m.context as context_json",
             {"user_id":user_id,"eid":entity_id}
         )
         links = []
         for row in rows:
             is_doc = "Doc" in (row["labels"] or [])
-            content = []
+            context = []
             try:
                 context = json.loads(row["context_json"] or "[]")
             except (TypeError,ValueError):
@@ -370,7 +370,7 @@ class Neo4jGraphStore(GraphStore):
 
             links.append(
                 EntityNoteLink(
-                    entity_id=entity_id,note_id=row["title"],
+                    entity_id=entity_id,note_id=row["source_id"],
                     source_type='doc' if is_doc else 'note',
                     source_name=row["filename"] if is_doc else row["title"],
                     mention_count=row["mention_count"] or 0,context=context
@@ -387,7 +387,7 @@ class Neo4jGraphStore(GraphStore):
         """笔记子图：双链相邻笔记+它们MENTIONS 的实体+实体间 RELATED_TO 关系"""
         #双链边（无向匹配）+笔记节点集合
         wiki_rows = await self._run(
-            "MATCH (n1:Note)=[w:WIKI]-(n2:Note)"
+            "MATCH (n1:Note)-[w:WIKI]-(n2:Note)"
             "where n1.user_id = $user_id and n2.user_id = $user_id and (n1.id=$nid or n2.id=$nid)"
             "RETURN w.id as id,w.kind as kind,startNode(w).id as source,endNode(w).id as target,"
             "n1.id as n1id,n2.id as n2id,n1.title as n1title,n2.title as n2title",
@@ -401,7 +401,7 @@ class Neo4jGraphStore(GraphStore):
 
         #相关联的笔记节点 -> 来源及 MENTIONS -> 实体
         mention_rows = await self._run(
-            "MATCH (src:Note)-[m:MENTION]->(e:Entity)"
+            "MATCH (src:Note)-[m:MENTIONS]->(e:Entity)"
             "where src.user_id = $user_id and src.id in $note_ids and e.user_id = $user_id"
             "RETURN m.id as id,src.id as source,e.id as target,e.name as ename,"
             "e.display_name as edisplay,e.type_id as etype",
@@ -421,11 +421,11 @@ class Neo4jGraphStore(GraphStore):
         nodes = [GraphNode(
             id=nid,
             label=note_titles.get(nid) or "笔记" ,
-            node_type="entity",
+            node_type="note",
         ) for nid in note_ids]
         nodes +=[GraphNode(
             id = row["target"],
-            label = row["title"] or row["ename"],
+            label = row["edisplay"] or row["ename"],
             node_type = "entity",
             entity_type_id=row["etype"]
         )for row in mention_rows]
@@ -441,13 +441,6 @@ class Neo4jGraphStore(GraphStore):
             relation_type=row['relation_type'],
         )for row in rel_rows]
 
-        edges +=[GraphEdge(
-            id=row['id'],
-            source=row['source'],
-            target=row['target'],
-            kind="relation",
-            relation_type=row['relation_type'],
-        ) for row in rel_rows]
         return GraphView(
             nodes=nodes,
             edges=edges,
@@ -468,11 +461,11 @@ class Neo4jGraphStore(GraphStore):
                 "MATCH (e:Entity)-[r:RELATES_TO]->(b:Entity)"
                 "where e.user_id = $user_id and b.user_id = $user_id and (e.id in $ids or b.id in $ids)"
                 "RETURN r.id as id,r.relation_type as relation_type,"
-                "startNode(r).id as source,endNode(r).id as target,",
+                "startNode(r).id as source,endNode(r).id as target",
                 {"user_id":user_id,"ids":eids}
             )
             note_mention_rows = await self._run(
-                "MATCH (src:Note)-[m:MENTION]->(e:Entity)"
+                "MATCH (src:Note)-[m:MENTIONS]->(e:Entity)"
                 "where e.user_id = $user_id and src.user_id = $user_id and (e.id in $ids)"
                 "RETURN m.id as id,src.id as source,src.title as title,e.id as target,"
                 "e.display_name as edisplay,e.type_id as etype",
@@ -481,7 +474,7 @@ class Neo4jGraphStore(GraphStore):
             )
 
             doc_mention_rows = await self._run(
-                "MATCH (src:Doc)-[m:MENTION]->(e:Entity)"
+                "MATCH (src:Doc)-[m:MENTIONS]->(e:Entity)"
                 "where e.user_id = $user_id and src.user_id = $user_id and (e.id in $ids)"
                 "RETURN m.id as id,src.id as source,e.id as target,"
                 "e.display_name as edisplay,e.type_id as etype",
@@ -491,10 +484,10 @@ class Neo4jGraphStore(GraphStore):
         if note_ids:
             #wiki 边另一端可能时不含实体关联的笔记（仅被双链引用）--补齐笔记节点
             wiki_rows = await self._run(
-                "MATCH (n1:Note)-[w:WIKI]->(n2:Note)])"
+                "MATCH (n1:Note)-[w:WIKI]->(n2:Note)"
                 "where n1.user_id = $user_id and n2.user_id = $user_id and (n1.id in $ids or n2.id in $ids)"
                 "RETURN w.id as id,startNode(w).id as source,endNode(w).id as target,"
-                "n1.id as n1id,n2.id as n2id,n1.title as n1title,n2.title as n2title,",
+                "n1.id as n1id,n2.id as n2id,n1.title as n1title,n2.title as n2title",
                 {"user_id":user_id,"ids":list(note_ids)}
             )
             note_ids |= {row["n1id"] for row in wiki_rows} | {row["n2id"] for row in wiki_rows}
@@ -567,7 +560,7 @@ class Neo4jGraphStore(GraphStore):
             {"user_id":user_id,"did":doc_id}
         )
         mention_rows = await self._run(
-            "MATCH (src:Doc)-[m:MENTION]->(e:Entity)"
+            "MATCH (src:Doc)-[m:MENTIONS]->(e:Entity)"
             "where src.id = $did and e.user_id = $user_id and src.user_id = $user_id "
             "return m.id as id,src.id as source,e.id as target,e.name as ename,"
             "e.display_name as edisplay,e.type_id as etype",
@@ -577,7 +570,7 @@ class Neo4jGraphStore(GraphStore):
         if entity_ids:
             rel_rows = await self._run(
                 "MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity)"
-                "where a.user_id = $uid and b.user_id=$uid and (a.id in $ids and b.id in $ids)"
+                "where a.user_id = $user_id and b.user_id = $user_id and (a.id in $ids and b.id in $ids)"
                 "RETURN r.id as id,r.relation_type as relation_type,startNode(r).id as source,endNode(r).id as target",
                 {"user_id":user_id,"ids":list(entity_ids)}
             )
