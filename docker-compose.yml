@@ -23,6 +23,8 @@ services:
       MYSQL_DATABASE: chat_history
     volumes:
       - mysql_data:/var/lib/mysql
+      # 首次创建数据卷时按真实库结构初始化；已有数据卷不会重复执行。
+      - ./backend/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
       interval: 10s
