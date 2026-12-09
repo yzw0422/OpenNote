@@ -21,7 +21,11 @@ const failed = ref(false)
 const errorMessage = ref('')
 const activeType = ref('')
 const fitSignal = ref(0)
-const selected = ref<{ id: string; nodeType: 'entity' | 'note' | 'doc' } | null>(null)
+const selected = ref<{
+  id: string
+  nodeType: 'entity' | 'note' | 'doc'
+  label: string
+} | null>(null)
 let graphRequestSeq = 0
 
 const q = ref('')
@@ -37,6 +41,15 @@ const typeColors = computed(() =>
 )
 
 const displayedNodes = computed(() => view.value.nodes)
+const nodeStats = computed(() => ({
+  entities: view.value.nodes.filter((node) => node.node_type === 'entity').length,
+  notes: view.value.nodes.filter((node) => node.node_type === 'note').length,
+  docs: view.value.nodes.filter((node) => node.node_type === 'doc').length,
+  relations: view.value.edges.length,
+}))
+const visibleEntityTypes = computed(() =>
+  types.value.filter((type) => view.value.nodes.some((node) => node.entity_type_id === type.id)),
+)
 
 async function loadGraph(silent = false) {
   const requestSeq = ++graphRequestSeq
@@ -67,6 +80,7 @@ async function loadGraph(silent = false) {
 onMounted(() => {
   void loadGraph()
   document.addEventListener('mousedown', onDocumentMouseDown)
+  document.addEventListener('keydown', onDocumentKeyDown)
 })
 
 onBeforeUnmount(() => {
@@ -74,12 +88,17 @@ onBeforeUnmount(() => {
   clearTimeout(searchTimer)
   clearTimeout(reloadTimer)
   document.removeEventListener('mousedown', onDocumentMouseDown)
+  document.removeEventListener('keydown', onDocumentKeyDown)
 })
 
 function onDocumentMouseDown(event: MouseEvent) {
   if (!searchOpen.value) return
   const target = event.target as Node | null
   if (target && !searchBox.value?.contains(target)) closeSearch()
+}
+
+function onDocumentKeyDown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && selected.value) selected.value = null
 }
 
 const onGraphEvent = (event: GraphSSEEvent) => {
@@ -99,14 +118,16 @@ function refresh() {
 
 function selectNode(id: string) {
   const node = view.value.nodes.find((item) => item.id === id)
-  if (node) selected.value = { id: node.id, nodeType: node.node_type }
+  if (node) selected.value = { id: node.id, nodeType: node.node_type, label: node.label }
 }
 
 function selectSearchEntity(id: string) {
   if (!view.value.nodes.some((node) => node.id === id)) {
     void loadGraph(true)
   }
-  selected.value = { id, nodeType: 'entity' }
+  const entity = searchResults.value?.entities.find((item) => item.id === id)
+  const node = view.value.nodes.find((item) => item.id === id)
+  selected.value = { id, nodeType: 'entity', label: entity?.name || node?.label || id }
   closeSearch()
 }
 
@@ -229,6 +250,7 @@ function typeLabel(name: string) {
       :fit-signal="fitSignal"
       :selected-id="selected?.id"
       @select="selectNode"
+      @clear="selected = null"
     />
 
     <div v-if="loading" class="overlay-state">{{ t('graph.loading') }}</div>
@@ -245,11 +267,73 @@ function typeLabel(name: string) {
       {{ t('graph.truncatedHint', { count: GRAPH_LIMIT }) }}
     </div>
 
+    <div v-if="!loading && displayedNodes.length" class="graph-stats">
+      <span
+        ><b>{{ nodeStats.entities }}</b
+        >{{ t('graph.statEntities') }}</span
+      >
+      <span
+        ><b>{{ nodeStats.notes }}</b
+        >{{ t('graph.statNotes') }}</span
+      >
+      <span
+        ><b>{{ nodeStats.docs }}</b
+        >{{ t('graph.statDocs') }}</span
+      >
+      <span
+        ><b>{{ nodeStats.relations }}</b
+        >{{ t('graph.statRelations') }}</span
+      >
+    </div>
+
+    <div v-if="!loading && displayedNodes.length" class="graph-legend">
+      <div class="legend-row">
+        <span class="legend-title">{{ t('graph.legend') }}</span>
+        <span class="legend-item">
+          <i class="legend-shape entity"></i>
+          {{ t('graph.statEntities') }}
+        </span>
+        <span class="legend-item">
+          <i class="legend-shape note"></i>
+          {{ t('graph.statNotes') }}
+        </span>
+        <span class="legend-item">
+          <i class="legend-shape doc"></i>
+          {{ t('graph.statDocs') }}
+        </span>
+        <span class="legend-divider"></span>
+        <span class="legend-item">
+          <i class="legend-line relation"></i>
+          {{ t('graph.relationLegend') }}
+        </span>
+        <span class="legend-item">
+          <i class="legend-line mention"></i>
+          {{ t('graph.mentionLegend') }}
+        </span>
+        <span class="legend-item">
+          <i class="legend-line wiki"></i>
+          {{ t('graph.wikiLegend') }}
+        </span>
+      </div>
+      <div v-if="visibleEntityTypes.length" class="legend-row type-row">
+        <span class="legend-title">{{ t('graph.entityTypeLegend') }}</span>
+        <span v-for="type in visibleEntityTypes" :key="type.id" class="legend-item">
+          <i class="type-dot" :style="{ backgroundColor: type.color }"></i>
+          {{ typeLabel(type.display_name) }}
+        </span>
+      </div>
+    </div>
+
+    <div v-if="!loading && displayedNodes.length && !selected" class="interaction-hint">
+      {{ t('graph.interactionHint') }}
+    </div>
+
     <EntityDetailPanel
       v-if="selected"
       :key="`${selected.nodeType}:${selected.id}`"
       :node-id="selected.id"
       :node-type="selected.nodeType"
+      :node-label="selected.label"
       :types="types"
       @close="selected = null"
       @changed="loadGraph(true)"
@@ -430,7 +514,7 @@ function typeLabel(name: string) {
 .truncated-hint {
   position: absolute;
   right: 14px;
-  top: 14px;
+  top: 64px;
   z-index: 15;
   padding: 5px 9px;
   border-radius: 7px;
@@ -439,5 +523,157 @@ function typeLabel(name: string) {
   font-family: 'Noto Sans SC';
   font-size: 11px;
   color: var(--text-muted);
+}
+
+.graph-stats {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background-color: color-mix(in srgb, var(--bg-card) 92%, transparent);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+  backdrop-filter: blur(8px);
+  font-family: 'Noto Sans SC';
+  font-size: 11px;
+  color: var(--text-muted);
+
+  span {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+  }
+
+  b {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+}
+
+.graph-legend {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-width: min(760px, calc(100% - 28px));
+  padding: 8px 11px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background-color: color-mix(in srgb, var(--bg-card) 92%, transparent);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+  backdrop-filter: blur(8px);
+  font-family: 'Noto Sans SC';
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+
+  &.type-row {
+    padding-top: 6px;
+    border-top: 1px solid var(--border-color);
+  }
+}
+
+.legend-title {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.legend-shape {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+
+  &.entity {
+    border-radius: 50%;
+    background-color: var(--accent-bright);
+  }
+
+  &.note {
+    border-radius: 2px;
+    background-color: #3b82f6;
+  }
+
+  &.doc {
+    width: 8px;
+    height: 8px;
+    background-color: #8b5cf6;
+    transform: rotate(45deg);
+  }
+}
+
+.legend-line {
+  display: inline-block;
+  width: 18px;
+  height: 0;
+  border-top: 2px solid var(--text-muted);
+
+  &.mention {
+    border-top-style: dashed;
+    border-top-color: #4f9cf9;
+  }
+
+  &.wiki {
+    border-top-style: dotted;
+    border-top-color: #a78bfa;
+  }
+}
+
+.legend-divider {
+  width: 1px;
+  height: 14px;
+  background-color: var(--border-color);
+}
+
+.type-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.interaction-hint {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 14;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background-color: color-mix(in srgb, var(--bg-card) 88%, transparent);
+  font-family: 'Noto Sans SC';
+  font-size: 11px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+@media (max-width: 980px) {
+  .graph-stats {
+    display: none;
+  }
+
+  .interaction-hint {
+    display: none;
+  }
 }
 </style>

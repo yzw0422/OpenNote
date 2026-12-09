@@ -10,6 +10,7 @@ import type { EntityNoteLink, EntityType, GraphEntity, GraphView } from '@/types
 const props = defineProps<{
   nodeId: string
   nodeType: 'entity' | 'note' | 'doc'
+  nodeLabel?: string
   types: EntityType[]
 }>()
 
@@ -178,7 +179,7 @@ async function deleteEntity() {
       </template>
 
       <template v-else-if="nodeType === 'note'">
-        <p class="entity-title">{{ nodeId }}</p>
+        <p class="entity-title">{{ nodeLabel || nodeId }}</p>
         <div class="note-actions">
           <button type="button" class="primary-btn" @click="openNote(nodeId)">
             {{ t('graph.openNote') }}
