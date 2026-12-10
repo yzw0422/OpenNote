@@ -10,7 +10,6 @@ import hashlib
 import json
 import uuid
 
-import numpy as np
 from app.db.db_config import AsyncSessionLocal
 from app.graph.extraction.chunk_matcher import build_text_chunks, match_entities_in_chunks
 from app.graph.schemas.graph import EntityIn

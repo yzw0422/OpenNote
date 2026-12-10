@@ -16,8 +16,6 @@ from app.utils.image_extractor import delete_image_directory,delete_user_all_ima
 
 
 from app.rag.document_handler import DocumentProcessor
-from neo4j import Neo4jDriver
-from sympy.testing.pytest import raises
 
 from app.rag.md5_manager import MD5Store
 
