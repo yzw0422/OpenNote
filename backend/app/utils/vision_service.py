@@ -280,19 +280,20 @@ class VisionService:
 
     def compute_image_hash(self, image_path: str) -> str:
         """
-        计算图片的感知哈希（pHash）。
+        计算图片的平均哈希（aHash）。
         用于判断两张图片是否视觉相似——同一份 PDF 的不同页可能包含相同的装饰性图片
         （如页眉、背景图），通过去重可以避免重复调用视觉模型，节省成本和延迟。
         """
         try:
-            import imagehash
             from PIL import Image
+
             with Image.open(image_path) as img:
-                return str(imagehash.phash(img))
+                pixels = list(img.convert("L").resize((8, 8)).getdata())
+            average = sum(pixels) / len(pixels)
+            bits = "".join("1" if pixel >= average else "0" for pixel in pixels)
+            return f"{int(bits, 2):016x}"
         except ImportError:
-            logger.warning(
-                "【视觉服务】imagehash 或 Pillow 未安装，无法进行图片去重"
-            )
+            logger.warning("【视觉服务】Pillow 未安装，无法进行图片去重")
             return ""
         except Exception as e:
             logger.error(f"【视觉服务】计算图片哈希失败: {e}")
@@ -308,8 +309,7 @@ class VisionService:
         if not hash1 or not hash2:
             return 999
         try:
-            import imagehash
-            return imagehash.hex_to_hash(hash1) - imagehash.hex_to_hash(hash2)
+            return (int(hash1, 16) ^ int(hash2, 16)).bit_count()
         except Exception:
             return 999
 

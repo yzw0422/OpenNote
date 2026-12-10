@@ -8,14 +8,8 @@ import zipfile
 from xml.etree import ElementTree
 
 import aiofiles
-
-from langchain_community.document_loaders import (
-       PyPDFLoader,
-       TextLoader,
-       UnstructuredPDFLoader,
-)
-
 from langchain_core.documents import Document
+from pypdf import PdfReader
 
 from app.core.logger_handler import logger
 from app.utils.path_tool import get_abstract_path
@@ -32,6 +26,30 @@ class FontBBoxStreamFilter:
         self.stream.flush()
 
 sys.stderr = FontBBoxStreamFilter(sys.stderr)
+
+
+def _read_pdf_text(file_path: str, password: str | None = None) -> list[Document]:
+    """使用 pypdf 按页提取文本，避免引入本地 OCR/推理依赖。"""
+    reader = PdfReader(file_path)
+    if reader.is_encrypted:
+        if not password or not reader.decrypt(password):
+            raise ValueError("PDF 已加密，密码无效或未提供")
+
+    documents: list[Document] = []
+    for page_index, page in enumerate(reader.pages):
+        text = page.extract_text() or ""
+        documents.append(
+            Document(
+                page_content=text,
+                metadata={"source": file_path, "page": page_index},
+            )
+        )
+    return documents
+
+
+def _read_text_file(file_path: str, encoding: str) -> list[Document]:
+    with open(file_path, encoding=encoding) as file:
+        return [Document(page_content=file.read(), metadata={"source": file_path})]
 
 
 def _read_docx_text(file_path: str) -> list[Document]:
@@ -154,7 +172,7 @@ async def listdir_allowed_type(path:str,allowed_types:tuple[str])->tuple:
 
     return tuple(file_list)
 
-async def pdf_loader(file_path:str,password:str=None)->list[Document]:
+async def pdf_loader(file_path: str, password: str | None = None) -> list[Document]:
     """
     加载PDF文件内容（支持包含图片和文字的混合PDF）
     :param file_path: PDF文件路径
@@ -164,19 +182,7 @@ async def pdf_loader(file_path:str,password:str=None)->list[Document]:
 
     abs_file_path = get_abstract_path(file_path) if not os.path.isabs(file_path) else file_path
 
-    if password:
-        loader = PyPDFLoader(abs_file_path,password=password)
-        return await asyncio.to_thread(loader.load)
-
-    try:
-        loader = UnstructuredPDFLoader(abs_file_path)
-        docs = await asyncio.to_thread(loader.load)
-        if docs and any(len(doc.page_content.strip()) > 0 for doc in docs):
-            return docs
-    except Exception as e:
-        logger.error(f"【文件加载】加载PDF文件 {abs_file_path} 失败，原因：{e}")
-    loader = PyPDFLoader(abs_file_path)
-    return await asyncio.to_thread(loader.load)
+    return await asyncio.to_thread(_read_pdf_text, abs_file_path, password)
 
 async def txt_loader(file_path:str)->list[Document]:
     """加载TXT
@@ -191,8 +197,7 @@ async def txt_loader(file_path:str)->list[Document]:
 
     for encoding in encodings:
         try:
-            loader = TextLoader(abs_file_path,encoding=encoding)
-            docs = await asyncio.to_thread(loader.load)
+            docs = await asyncio.to_thread(_read_text_file, abs_file_path, encoding)
             if docs and any(len(doc.page_content.strip()) > 0 for doc in docs):
                 return docs
         except Exception as e:
@@ -260,7 +265,7 @@ def get_file_md5_hex_sync(file_path: str) -> str:
     return md5_object.hexdigest()
 
 
-def pdf_loader_sync(file_path: str, password: str = None) -> list[Document]:
+def pdf_loader_sync(file_path: str, password: str | None = None) -> list[Document]:
     """
     同步加载PDF文件内容（用于多线程场景，支持包含图片和文字的混合PDF）
     :param file_path: PDF文件路径
@@ -269,20 +274,7 @@ def pdf_loader_sync(file_path: str, password: str = None) -> list[Document]:
     """
     abs_file_path = get_abstract_path(file_path) if not os.path.isabs(file_path) else file_path
 
-    if password:
-        loader = PyPDFLoader(abs_file_path, password=password)
-        return loader.load()
-
-    try:
-        loader = UnstructuredPDFLoader(abs_file_path)
-        docs = loader.load()
-        if docs and any(len(doc.page_content.strip()) > 0 for doc in docs):
-            return docs
-    except Exception as e:
-        logger.warning(f"【PDF加载】UnstructuredPDFLoader失败，尝试PyPDFLoader: {e}")
-
-    loader = PyPDFLoader(abs_file_path)
-    return loader.load()
+    return _read_pdf_text(abs_file_path, password)
 
 
 def txt_loader_sync(file_path: str) -> list[Document]:
@@ -296,8 +288,7 @@ def txt_loader_sync(file_path: str) -> list[Document]:
     encodings = ['utf-8', 'gbk']
     for encoding in encodings:
         try:
-            loader = TextLoader(abs_file_path, encoding=encoding)
-            return loader.load()
+            return _read_text_file(abs_file_path, encoding)
         except Exception as e:
             logger.error(f"【文本文件加载】使用编码 {encoding} 加载文件 {abs_file_path} 时出错: {e}")
             continue

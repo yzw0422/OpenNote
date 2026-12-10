@@ -9,14 +9,12 @@ ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 ENV PIP_INDEX_URL=${PIP_INDEX_URL} \
     PIP_NO_CACHE_DIR=1
 
-# 系统库：curl(健康检查) / libmagic(python-magic) / poppler-utils(pdf2image) / libgl、libglib(opencv、unstructured-inference)
+# 系统库：curl(健康检查) / libmagic(python-magic)。模型与图片理解均调用云端 API，
+# PDF 文本和渲染分别由 pypdf、PyMuPDF 的 Python wheel 处理，无需本地 CV/推理运行时。
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         curl \
         libmagic1 \
-        poppler-utils \
-        libgl1 \
-        libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
 # 安装 uv（走上述 PyPI 镜像；不用 ghcr 官方镜像，国内网络常不可达）
@@ -32,7 +30,7 @@ WORKDIR /app
 # 先用锁文件安装依赖以利用 Docker 层缓存（pyproject/uv.lock 未变化时跳过重装）
 # --no-install-project：运行时不依赖 pip 安装本包，源码直接 COPY 进 /app 即可
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-install-project
+RUN uv sync --frozen --no-dev --no-install-project
 
 COPY . .
 
