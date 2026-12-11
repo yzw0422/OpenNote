@@ -282,7 +282,7 @@ class MySQLCheckpointSaver(BaseCheckpointSaver):
                     }
                 )
             await session.commit()
-    async def delete_thread(
+    async def adelete_thread(
         self,
         thread_id: str,
     ) -> None:

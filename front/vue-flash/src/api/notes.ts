@@ -1,6 +1,7 @@
 import request from '@/utils/request'
 import { endpoints } from './endpoints'
 import {
+  MOCK_NOTE_AUTOCOMPLETE_ENABLED,
   MOCK_NOTES_ENABLED,
   mockNoteAutocomplete,
   mockNoteBatchCategory,
@@ -102,9 +103,7 @@ export const notesApi = {
 
   deleteCategory: (category: string): Promise<{ deleted_count: number } | null> => {
     if (MOCK_NOTES_ENABLED) return mockNoteDeleteCategory(category)
-    return request.delete<{ deleted_count: number } | null>(
-      endpoints.noteDeleteCategory(category),
-    )
+    return request.delete<{ deleted_count: number } | null>(endpoints.noteDeleteCategory(category))
   },
 
   download: (id: string): Promise<Blob> => {
@@ -118,7 +117,7 @@ export const notesApi = {
   },
 
   autocomplete: (context: string): Promise<NoteAutocompleteData> => {
-    if (MOCK_NOTES_ENABLED) return mockNoteAutocomplete(context)
+    if (MOCK_NOTE_AUTOCOMPLETE_ENABLED) return mockNoteAutocomplete(context)
     return request.post<NoteAutocompleteData>(endpoints.noteAutocomplete, { context })
   },
 }

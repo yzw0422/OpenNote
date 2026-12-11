@@ -261,7 +261,7 @@ async def get_agent_response(
         # 仅无中断时清理一次性thread;中断时保留现场供 resume/检查。
         if saver is not None and not saw_interrupt:
             try:
-                await saver.delete_thread(thread_id)
+                await saver.adelete_thread(thread_id)
             except Exception as e:
                 logger.warning(f"删除 thread {thread_id} 失败：{str(e)}",exc_info=True)
 
@@ -803,6 +803,8 @@ async def get_agent_resume_stream_response(
                 agent_result_holder['response'] = response
                 await sm.session_manager.set_pending_run_id(session_id,user_id,None)
                 await sm.session_manager.clear_pending_timeline(session_id,user_id)
+                # 删除checkpoint中的run
+                await get_checkpoint().adelete_thread(run_id)
 
         except Exception as e:
             logger.error(f'恢复Agent运行时出错：{str(e)}')
