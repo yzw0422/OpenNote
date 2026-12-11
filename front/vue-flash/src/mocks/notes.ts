@@ -12,6 +12,8 @@ import type {
 } from '@/types'
 
 export const MOCK_NOTES_ENABLED = true
+/** 笔记 AI 内联补全单独走真实后端，其他笔记接口继续使用 Mock。 */
+export const MOCK_NOTE_AUTOCOMPLETE_ENABLED = false
 
 const STORAGE_KEY = 'mock-notes'
 const USER_ID = 'mock-user'
@@ -279,9 +281,7 @@ export async function mockNoteBatchPin(ids: string[], isPinned: boolean): Promis
 export async function mockNoteBatchDownload(ids: string[]): Promise<Blob> {
   await delay()
   const list = loadNotes().filter((note) => ids.includes(note.id))
-  const content = list
-    .map((note) => `# ${note.title}\n\n${note.content}\n`)
-    .join('\n---\n\n')
+  const content = list.map((note) => `# ${note.title}\n\n${note.content}\n`).join('\n---\n\n')
   return new Blob([content], { type: 'application/zip' })
 }
 
@@ -348,8 +348,7 @@ function seedTemplates(): NoteTemplate[] {
       category: 'work',
       title: '会议纪要',
       tags: ['会议', '待办'],
-      content:
-        '## 会议主题\n\n## 参会人员\n\n## 讨论要点\n\n- \n\n## 待办事项\n\n- [ ] ',
+      content: '## 会议主题\n\n## 参会人员\n\n## 讨论要点\n\n- \n\n## 待办事项\n\n- [ ] ',
     },
     {
       name: '读书笔记',

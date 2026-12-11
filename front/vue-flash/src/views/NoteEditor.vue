@@ -23,6 +23,15 @@ const route = useRoute()
 const router = useRouter()
 
 const AUTO_SAVE_DELAY = 1500
+const AI_COMPLETION_STORAGE_KEY = 'note-ai-completion-enabled'
+
+function loadAiCompletionEnabled() {
+  try {
+    return localStorage.getItem(AI_COMPLETION_STORAGE_KEY) !== 'false'
+  } catch {
+    return true
+  }
+}
 
 const note = ref<Note | null>(null)
 const isNew = ref(false)
@@ -39,6 +48,7 @@ const activePanel = ref<'outline' | 'related' | null>(null)
 const richEditorRef = ref<InstanceType<typeof RichTextEditor> | null>(null)
 const related = ref<RelatedNote[]>([])
 const relatedLoading = ref(false)
+const aiCompletionEnabled = ref(loadAiCompletionEnabled())
 /** 当前已有分类：预设 + 统计接口中的自定义分类 + 本地新建分类 */
 const availableCategories = ref<{ key: string; label: string }[]>([])
 const toast = ref<{ message: string; type: 'success' | 'error' }>({
@@ -358,6 +368,18 @@ function togglePanel(panel: 'outline' | 'related') {
   activePanel.value = activePanel.value === panel ? null : panel
 }
 
+function toggleAiCompletion() {
+  aiCompletionEnabled.value = !aiCompletionEnabled.value
+}
+
+watch(aiCompletionEnabled, (enabled) => {
+  try {
+    localStorage.setItem(AI_COMPLETION_STORAGE_KEY, String(enabled))
+  } catch {
+    // 浏览器禁用本地存储时，仅保留当前页面内设置
+  }
+})
+
 /** 点击大纲跳到对应标题：由富文本组件按标题序号定位 */
 function jumpToHeading(index: number) {
   richEditorRef.value?.scrollToHeadingIndex(index)
@@ -399,6 +421,21 @@ function goBack() {
                     : t('note.saved')
             }}
           </span>
+          <button
+            type="button"
+            class="ai-completion-toggle"
+            :class="{ active: aiCompletionEnabled }"
+            :aria-pressed="aiCompletionEnabled"
+            :title="
+              aiCompletionEnabled ? t('note.disableAiCompletion') : t('note.enableAiCompletion')
+            "
+            @click="toggleAiCompletion"
+          >
+            <span class="toggle-track" aria-hidden="true">
+              <span class="toggle-knob"></span>
+            </span>
+            <span>{{ t('note.aiCompletion') }}</span>
+          </button>
           <button
             type="button"
             class="head-icon-btn"
@@ -498,44 +535,49 @@ function goBack() {
         <div class="editor-main">
           <input v-model="title" class="title-input" :placeholder="t('note.titlePlaceholder')" />
 
-      <div class="category-row">
-        <div class="category-pills">
-          <button
-            v-for="item in availableCategories"
-            :key="item.key"
-            type="button"
-            class="category-pill"
-            :class="{ active: category === item.key }"
-            @click="category = item.key"
-          >
-            {{ item.label }}
-          </button>
-        </div>
-      </div>
+          <div class="category-row">
+            <div class="category-pills">
+              <button
+                v-for="item in availableCategories"
+                :key="item.key"
+                type="button"
+                class="category-pill"
+                :class="{ active: category === item.key }"
+                @click="category = item.key"
+              >
+                {{ item.label }}
+              </button>
+            </div>
+          </div>
 
-      <div class="meta-row">
-        <label class="field tags-field">
-          <span>{{ t('note.tags') }}</span>
-          <input v-model="tagsInput" :placeholder="t('note.tagsPlaceholder')" />
-        </label>
-        <div class="tag-preview">
-          <span v-for="tag in tags" :key="tag" class="tag">{{ tag }}</span>
-        </div>
-      </div>
+          <div class="meta-row">
+            <label class="field tags-field">
+              <span>{{ t('note.tags') }}</span>
+              <input v-model="tagsInput" :placeholder="t('note.tagsPlaceholder')" />
+            </label>
+            <div class="tag-preview">
+              <span v-for="tag in tags" :key="tag" class="tag">{{ tag }}</span>
+            </div>
+          </div>
 
-      <RichTextEditor
-        ref="richEditorRef"
-        v-model="content"
-        :placeholder="t('note.contentPlaceholder')"
-        :autocomplete="requestAutocomplete"
-        :counter="t('note.wordCount', { n: wordCount })"
-      />
+          <RichTextEditor
+            ref="richEditorRef"
+            v-model="content"
+            :placeholder="t('note.contentPlaceholder')"
+            :autocomplete="aiCompletionEnabled ? requestAutocomplete : undefined"
+            :counter="t('note.wordCount', { n: wordCount })"
+          />
         </div>
 
         <aside v-if="activePanel" class="side-panel">
           <header class="side-head">
             <h2>{{ activePanel === 'outline' ? t('note.outline') : t('note.related') }}</h2>
-            <button type="button" class="side-close" :aria-label="t('knowledge.close')" @click="activePanel = null">
+            <button
+              type="button"
+              class="side-close"
+              :aria-label="t('knowledge.close')"
+              @click="activePanel = null"
+            >
               ×
             </button>
           </header>
@@ -830,6 +872,65 @@ function goBack() {
         color: var(--danger);
         background-color: var(--bg-hover);
       }
+    }
+  }
+
+  .ai-completion-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 9px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: transparent;
+    font-family: 'Noto Sans SC';
+    font-size: 12px;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition:
+      color 0.2s,
+      border-color 0.2s,
+      background-color 0.2s;
+
+    &:hover {
+      color: var(--text-primary);
+      background-color: var(--bg-hover);
+    }
+
+    &.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background-color: var(--accent-soft);
+    }
+
+    .toggle-track {
+      position: relative;
+      width: 24px;
+      height: 14px;
+      flex-shrink: 0;
+      border-radius: 999px;
+      background-color: var(--switch-track);
+      transition: background-color 0.2s;
+    }
+
+    .toggle-knob {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background-color: var(--switch-knob);
+      transition: transform 0.2s;
+    }
+
+    &.active .toggle-track {
+      background-color: var(--switch-track-on);
+    }
+
+    &.active .toggle-knob {
+      transform: translateX(10px);
     }
   }
 

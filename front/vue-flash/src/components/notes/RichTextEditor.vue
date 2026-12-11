@@ -78,7 +78,7 @@ function scheduleAutocomplete() {
     const posAtRequest = from
     try {
       const result = await props.autocomplete?.(context)
-      if (!result?.trim()) return
+      if (!props.autocomplete || !result?.trim()) return
       if (!editor.value || editor.value.state.selection.from !== posAtRequest) return
       ghostText = result.trim()
       ghostFrom = posAtRequest
@@ -97,7 +97,7 @@ function acceptGhost() {
 }
 
 function onEditorKeydown(event: KeyboardEvent) {
-  if (event.key === 'Tab' && ghostText) {
+  if (event.altKey && event.key.toLowerCase() === 'p' && ghostText) {
     event.preventDefault()
     acceptGhost()
     return
@@ -154,6 +154,15 @@ watch(editor, (instance, old) => {
   old?.view.dom.removeEventListener('keydown', onEditorKeydown)
   instance?.view.dom.addEventListener('keydown', onEditorKeydown)
 })
+
+watch(
+  () => props.autocomplete,
+  () => {
+    clearTimeout(autoTimer)
+    clearGhost()
+    scheduleAutocomplete()
+  },
+)
 
 onBeforeUnmount(() => {
   clearTimeout(autoTimer)
@@ -253,7 +262,12 @@ function scrollToHeadingIndex(index: number) {
     return true
   })
   if (target !== null) {
-    editor.value.chain().focus().setTextSelection(target + 1).scrollIntoView().run()
+    editor.value
+      .chain()
+      .focus()
+      .setTextSelection(target + 1)
+      .scrollIntoView()
+      .run()
   }
 }
 
@@ -269,13 +283,28 @@ defineExpose({
       <button type="button" title="撤销" @click="editor?.chain().focus().undo().run()">↶</button>
       <button type="button" title="重做" @click="editor?.chain().focus().redo().run()">↷</button>
       <span class="divider"></span>
-      <button type="button" title="加粗" class="strong" @click="editor?.chain().focus().toggleBold().run()">
+      <button
+        type="button"
+        title="加粗"
+        class="strong"
+        @click="editor?.chain().focus().toggleBold().run()"
+      >
         B
       </button>
-      <button type="button" title="斜体" class="italic" @click="editor?.chain().focus().toggleItalic().run()">
+      <button
+        type="button"
+        title="斜体"
+        class="italic"
+        @click="editor?.chain().focus().toggleItalic().run()"
+      >
         I
       </button>
-      <button type="button" title="删除线" class="strike" @click="editor?.chain().focus().toggleStrike().run()">
+      <button
+        type="button"
+        title="删除线"
+        class="strike"
+        @click="editor?.chain().focus().toggleStrike().run()"
+      >
         S
       </button>
       <button type="button" title="行内代码" @click="editor?.chain().focus().toggleCode().run()">
@@ -288,13 +317,25 @@ defineExpose({
         <option value="2">H2</option>
         <option value="3">H3</option>
       </select>
-      <button type="button" title="无序列表" @click="editor?.chain().focus().toggleBulletList().run()">
+      <button
+        type="button"
+        title="无序列表"
+        @click="editor?.chain().focus().toggleBulletList().run()"
+      >
         • 列表
       </button>
-      <button type="button" title="有序列表" @click="editor?.chain().focus().toggleOrderedList().run()">
+      <button
+        type="button"
+        title="有序列表"
+        @click="editor?.chain().focus().toggleOrderedList().run()"
+      >
         1. 列表
       </button>
-      <button type="button" title="任务列表" @click="editor?.chain().focus().toggleTaskList().run()">
+      <button
+        type="button"
+        title="任务列表"
+        @click="editor?.chain().focus().toggleTaskList().run()"
+      >
         ☑ 任务
       </button>
       <span class="divider"></span>
@@ -307,15 +348,24 @@ defineExpose({
       <button type="button" title="链接" @click="setLink">链接</button>
       <button type="button" title="取消链接" @click="unsetLink">取消链接</button>
       <span class="divider"></span>
-      <button type="button" class="source-btn" :class="{ active: sourceMode }" @click="toggleSource">
+      <button
+        type="button"
+        class="source-btn"
+        :class="{ active: sourceMode }"
+        @click="toggleSource"
+      >
         {{ sourceMode ? '富文本' : 'Markdown' }}
       </button>
     </div>
 
     <EditorContent v-show="!sourceMode" :editor="editor" class="rich-content" />
-    <div v-if="ghost && !sourceMode" class="ghost-completion" :style="{ left: `${ghost.left}px`, top: `${ghost.top}px` }">
+    <div
+      v-if="ghost && !sourceMode"
+      class="ghost-completion"
+      :style="{ left: `${ghost.left}px`, top: `${ghost.top}px` }"
+    >
       <span class="ghost-text">{{ ghost.text }}</span>
-      <span class="ghost-hint">Tab 采纳</span>
+      <span class="ghost-hint">Alt+P 采纳</span>
     </div>
     <textarea
       v-show="sourceMode"

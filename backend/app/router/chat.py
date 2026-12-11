@@ -25,7 +25,7 @@ from app.agent.agent_rag_tool import build_pre_search_queries
 from app.core.rate_limit import rate_limit
 from app.core.success_response import success_response
 from app.rag.agentic_rag.service import AgenticRagService
-from app.schema.models import QueryRequest, ReorderRequest, ReorderResponse, SessionResponse
+from app.schema.models import QueryRequest, SessionResponse
 from app.services import session_manager as sm
 from app.services.chat_timeline import append_timeline_event
 from app.utils.auth_utils import get_current_user_id
