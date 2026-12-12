@@ -252,6 +252,11 @@ watch(
       const ok = await chatStore.openSession(id)
       if (!ok && route.query.id === id) router.replace({ query: {} })
       else if (ok) await restorePendingInterrupt(id)
+    } else if (chatStore.activeId) {
+      // 从其他页面返回 /chat 时 URL 没有 id，保留当前会话，避免被重置成新对话
+      const activeId = chatStore.activeId
+      await router.replace({ query: { id: activeId } })
+      await restorePendingInterrupt(activeId)
     } else {
       chatStore.startNewSession()
     }
