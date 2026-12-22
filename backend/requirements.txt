@@ -135,7 +135,7 @@ pymupdf==1.25.0
     # via rag-nodebook
 pymysql==1.2.0
     # via aiomysql
-pypdf==6.9.2
+pypdf==7.2.0
     # via rag-nodebook
 python-dotenv==1.2.2
     # via pydantic-settings

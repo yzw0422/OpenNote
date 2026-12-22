@@ -21,7 +21,7 @@ dependencies = [
     "pydantic-settings==2.13.1",
     "pydantic[email]>=2.13.5",
     "pymupdf==1.25.0",
-    "pypdf==6.9.2",
+    "pypdf==7.2.0",
     "python-magic==0.4.27",
     "python-magic-bin==0.4.14; platform_system == 'Windows'",
     "python-multipart==0.0.22",
