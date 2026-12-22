@@ -113,7 +113,7 @@ passlib==1.7.4
     # via rag-nodebook
 pillow==11.1.0
     # via rag-nodebook
-pyasn1==0.6.4
+pyasn1==0.6.5
     # via
     #   python-jose
     #   rsa
