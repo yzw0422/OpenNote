@@ -60,3 +60,38 @@ def test_timeline_serializes_non_json_tool_details():
     )
 
     assert timeline[0]["details"]["custom"] == "custom"
+
+
+def test_timeline_persists_retrieved_image_references_for_history():
+    timeline = []
+    append_timeline_event(
+        timeline,
+        {
+            "type": "thinking",
+            "stage": "local_retriever",
+            "content": "Retrieving local evidence.",
+            "details": {
+                "status": "evidence",
+                "results": [
+                    {
+                        "title": "年度报告.pdf",
+                        "images": [
+                            {
+                                "url": "/knowledge/image/abc/p6_i0.png",
+                                "document": "年度报告.pdf",
+                                "page": 7,
+                            }
+                        ],
+                    }
+                ],
+            },
+        },
+    )
+
+    assert timeline[0]["details"]["results"][0]["images"] == [
+        {
+            "url": "/knowledge/image/abc/p6_i0.png",
+            "document": "年度报告.pdf",
+            "page": 7,
+        }
+    ]

@@ -158,7 +158,7 @@ class NoteService:
         return True
 
     async def get_note(self,db:AsyncSession,note_id:str,user_id:str)-> NoteResponse | None:
-        stmt = select(Note).where((Note.id == note_id) and (Note.user_id == user_id))
+        stmt = select(Note).where((Note.id == note_id) & (Note.user_id == user_id))
         result = await db.execute(stmt)
         note = result.scalar_one_or_none()
         if not note:

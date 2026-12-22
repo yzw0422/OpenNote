@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { graphApi } from '@/api/graph'
+import { knowledgeApi } from '@/api/knowledge'
 import GraphCanvas from '@/components/graph/GraphCanvas.vue'
 import EntityDetailPanel from '@/components/graph/EntityDetailPanel.vue'
 import { useGraphEvents } from '@/composables/useGraphEvents'
@@ -20,6 +21,8 @@ const loading = ref(true)
 const failed = ref(false)
 const errorMessage = ref('')
 const activeType = ref('')
+const activeDocId = ref('')
+const documentOptions = ref<{ id: string; label: string }[]>([])
 const fitSignal = ref(0)
 const selected = ref<{
   id: string
@@ -58,10 +61,12 @@ async function loadGraph(silent = false) {
   errorMessage.value = ''
   try {
     const [graphView, entityTypes] = await Promise.all([
-      graphApi.overview({
-        types: activeType.value || undefined,
-        limit: GRAPH_LIMIT,
-      }),
+      activeDocId.value
+        ? graphApi.docRelated(activeDocId.value)
+        : graphApi.overview({
+            types: activeType.value || undefined,
+            limit: GRAPH_LIMIT,
+          }),
       graphApi.types(),
     ])
     if (requestSeq !== graphRequestSeq) return
@@ -77,8 +82,23 @@ async function loadGraph(silent = false) {
   }
 }
 
+async function loadDocumentOptions() {
+  try {
+    const data = await knowledgeApi.list()
+    documentOptions.value = data.documents
+      .map((doc) => ({ id: doc.id, label: doc.filename }))
+      .sort((a, b) => a.label.localeCompare(b.label))
+  } catch {
+    documentOptions.value = view.value.nodes
+      .filter((node) => node.node_type === 'doc')
+      .map((node) => ({ id: node.id, label: node.label }))
+      .sort((a, b) => a.label.localeCompare(b.label))
+  }
+}
+
 onMounted(() => {
   void loadGraph()
+  void loadDocumentOptions()
   document.addEventListener('mousedown', onDocumentMouseDown)
   document.addEventListener('keydown', onDocumentKeyDown)
 })
@@ -106,12 +126,27 @@ const onGraphEvent = (event: GraphSSEEvent) => {
   clearTimeout(reloadTimer)
   reloadTimer = setTimeout(() => {
     void loadGraph(true)
+    void loadDocumentOptions()
   }, 1500)
 }
 
 const { connected } = useGraphEvents(onGraphEvent)
 
 function refresh() {
+  fitSignal.value += 1
+  void loadGraph()
+  void loadDocumentOptions()
+}
+
+function onTypeChange() {
+  if (activeType.value) activeDocId.value = ''
+  selected.value = null
+  void loadGraph()
+}
+
+function onDocumentChange() {
+  if (activeDocId.value) activeType.value = ''
+  selected.value = null
   fitSignal.value += 1
   void loadGraph()
 }
@@ -123,6 +158,8 @@ function selectNode(id: string) {
 
 function selectSearchEntity(id: string) {
   if (!view.value.nodes.some((node) => node.id === id)) {
+    activeDocId.value = ''
+    activeType.value = ''
     void loadGraph(true)
   }
   const entity = searchResults.value?.entities.find((item) => item.id === id)
@@ -235,7 +272,23 @@ function typeLabel(name: string) {
           </template>
         </div>
       </div>
-      <select v-model="activeType" class="type-select" @change="loadGraph()">
+      <select
+        v-model="activeDocId"
+        class="type-select document-select"
+        :title="t('graph.documentFilter')"
+        @change="onDocumentChange"
+      >
+        <option value="">{{ t('graph.allDocuments') }}</option>
+        <option v-for="doc in documentOptions" :key="doc.id" :value="doc.id">
+          {{ doc.label }}
+        </option>
+      </select>
+      <select
+        v-model="activeType"
+        class="type-select"
+        :disabled="Boolean(activeDocId)"
+        @change="onTypeChange"
+      >
         <option value="">{{ t('graph.allTypes') }}</option>
         <option v-for="item in types" :key="item.id" :value="item.id">
           {{ typeLabel(item.display_name) }}
@@ -246,7 +299,6 @@ function typeLabel(name: string) {
 
     <GraphCanvas
       :view="view"
-      :type-colors="typeColors"
       :fit-signal="fitSignal"
       :selected-id="selected?.id"
       @select="selectNode"
@@ -263,7 +315,10 @@ function typeLabel(name: string) {
       <p>{{ t('graph.emptyMessage') }}</p>
     </div>
 
-    <div v-if="displayedNodes.length >= GRAPH_LIMIT && !activeType" class="truncated-hint">
+    <div
+      v-if="displayedNodes.length >= GRAPH_LIMIT && !activeType && !activeDocId"
+      class="truncated-hint"
+    >
       {{ t('graph.truncatedHint', { count: GRAPH_LIMIT }) }}
     </div>
 
@@ -318,7 +373,6 @@ function typeLabel(name: string) {
       <div v-if="visibleEntityTypes.length" class="legend-row type-row">
         <span class="legend-title">{{ t('graph.entityTypeLegend') }}</span>
         <span v-for="type in visibleEntityTypes" :key="type.id" class="legend-item">
-          <i class="type-dot" :style="{ backgroundColor: type.color }"></i>
           {{ typeLabel(type.display_name) }}
         </span>
       </div>
@@ -458,6 +512,7 @@ function typeLabel(name: string) {
   }
 
   .type-select {
+    max-width: 190px;
     padding: 7px 9px;
     border: 1px solid var(--border-color);
     border-radius: 7px;
@@ -466,6 +521,16 @@ function typeLabel(name: string) {
     font-size: 13px;
     color: var(--text-primary);
     outline: none;
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+  }
+
+  .document-select {
+    width: 180px;
+    text-overflow: ellipsis;
   }
 
   .refresh-btn {
@@ -644,13 +709,6 @@ function typeLabel(name: string) {
   width: 1px;
   height: 14px;
   background-color: var(--border-color);
-}
-
-.type-dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
 }
 
 .interaction-hint {

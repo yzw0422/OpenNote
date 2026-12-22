@@ -49,6 +49,28 @@ def test_document_body_is_built_from_chunks():
 
 
 @pytest.mark.asyncio
+async def test_entity_search_cypher_has_valid_spacing_and_user_scope():
+    from app.graph.storage.neo4j_graph_store import Neo4jGraphStore
+
+    store = object.__new__(Neo4jGraphStore)
+    captured: dict = {}
+
+    async def fake_run(query, params):
+        captured["query"] = query
+        captured["params"] = params
+        return []
+
+    store._run = fake_run
+    result = await store.search_entities("user-1", "南山", 10)
+
+    assert result == []
+    assert "AND (" in captured["query"]
+    assert ") RETURN e LIMIT $limit" in captured["query"]
+    assert "ANDtoLower" not in captured["query"]
+    assert captured["params"] == {"user_id": "user-1", "query": "南山", "limit": 10}
+
+
+@pytest.mark.asyncio
 async def test_empty_first_result_retries_with_specific_prompt(monkeypatch):
     monkeypatch.setattr(
         "app.graph.extraction.entity_extractor.load_prompt",

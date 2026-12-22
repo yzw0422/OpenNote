@@ -6,6 +6,7 @@ import type {
   ChatSessionDetail,
   ChatSessionSummary,
   ChatSSEEvent,
+  PreRetrievalMode,
 } from '@/types'
 import {
   MOCK_CHAT_ENABLED,
@@ -29,6 +30,8 @@ export interface CreateSessionData {
 export interface QueryStreamPayload {
   query: string
   session_id?: string
+  pre_retrieval_mode: PreRetrievalMode
+  web_search_enabled: boolean
 }
 
 export interface ResumeStreamPayload {
@@ -59,10 +62,7 @@ function parseSseBlock(block: string): ChatSSEEvent | null {
 }
 
 /** 消费流式响应，按空行切分 SSE 事件 */
-async function consumeStream(
-  response: Response,
-  handlers: ChatStreamHandlers,
-): Promise<void> {
+async function consumeStream(response: Response, handlers: ChatStreamHandlers): Promise<void> {
   if (response.status === 401) {
     localStorage.removeItem(JWT_KEY)
     window.location.href = '/login'

@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -6,6 +6,10 @@ class QueryRequest(BaseModel):
     """查询请求"""
     session_id: str|None = None
     query: str
+    # 默认按需：不强制运行前置 Agentic RAG，Agent 仍可按需调用 search_rag。
+    pre_retrieval_mode: Literal["on_demand","pre_retrieval"] = "on_demand"
+    # 联网兜底必须由用户明确授权，避免私人笔记/知识库查询被发送到外部搜索。
+    web_search_enabled: bool = False
 
 
 class RAGRequest(BaseModel):

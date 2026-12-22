@@ -79,6 +79,32 @@ async def query_stream(
     async def stream_with_rag_thinking():
         """实时转发 Agentic RAG 思考事件，再转发 Agent 流式响应"""
         from app.core.logger_handler import logger
+
+        # 默认按需模式：不运行前置 Agentic RAG。智能体仍可通过 search_rag 工具检索。
+        if request.pre_retrieval_mode == "on_demand":
+            timeline: list[dict] = []
+            placeholder = {
+                "type": "thinking",
+                "stage": "agent_thinking",
+                "content": "正在分析问题",
+                "details": {"placeholder": True, "pre_retrieval": False},
+            }
+            append_timeline_event(timeline, placeholder)
+            yield _sse(placeholder)
+            async for chunk in get_agent_stream_response(
+                request.query,
+                session_id,
+                user_id,
+                rag_context="",
+                rag_searched_queries=[],
+                pre_retrieval_enabled=False,
+                web_search_enabled=request.web_search_enabled,
+                is_disconnected=http_request.is_disconnected,
+                initial_timeline=timeline,
+            ):
+                yield chunk
+            return
+
         rag_context = ""
         timeline: list[dict] = []
         thinking_queue = asyncio.Queue()
@@ -91,7 +117,10 @@ async def query_stream(
         async def run_rag():
             try:
                 return await AgenticRagService().run(
-                    request.query,user_id,thinking_callback=thinking_callback,
+                    request.query,
+                    user_id,
+                    thinking_callback=thinking_callback,
+                    allow_web_search=request.web_search_enabled,
                 )
             except Exception as e:
                 logger.error(f"RAG thinking error: {e}")
@@ -133,6 +162,8 @@ async def query_stream(
                 user_id,
                 rag_context=rag_context,
                 rag_searched_queries=searched_queries,
+                pre_retrieval_enabled=True,
+                web_search_enabled=request.web_search_enabled,
                 is_disconnected=http_request.is_disconnected,
                 initial_timeline=timeline,
             ):

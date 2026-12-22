@@ -42,12 +42,22 @@ def _describe_create_note(tool_call,state,runtime):
   preview = content[:120]
   suffix = "..." if len(content) > 120 else ""
   return f"将创建笔记：{title}\n - 正文约有{len(content)}个字\n - 预览：{preview}{suffix}"
+def _describe_delete_note(tool_call,state,runtime):
+  """删除笔记审批摘要：只带笔记ID，避免把全文塞进审批负载"""
+  args = (tool_call.get("args")if isinstance(tool_call,dict) else {}) or {}
+  note_id = args.get("note_id") or "(无笔记ID)"
+  return f"将删除笔记：{note_id}"
 
 DEFAULT_APPROVAL_TOOLS:dict={
   "create_note_tool":{
     "allowed_decisions":["approve","reject"],
     "description":_describe_create_note,
-  }
+  },
+  "delete_note_tool":{
+    "allowed_decisions":["approve","reject"],
+    "description":"删除笔记",
+  },
+
 }
 SLOW_MODEL_CALL_MS = 5000
 TOOL_ARGS_LOG_LIMIT = 200

@@ -22,6 +22,24 @@ def get_image_storage_dir(user_id:str,md5:str):
     return storage_dir
 
 
+def _has_vector_graphics(page) -> bool:
+    """判断页面是否包含值得交给视觉模型理解的矢量图/图表。"""
+    try:
+        drawings = page.get_drawings()
+    except Exception:
+        return False
+    if not drawings:
+        return False
+
+    page_area = max(page.rect.width * page.rect.height, 1)
+    substantial_shapes = 0
+    for drawing in drawings:
+        rect = drawing.get("rect")
+        if rect and rect.width * rect.height >= page_area * 0.01:
+            substantial_shapes += 1
+    return len(drawings) >= 8 or substantial_shapes > 0
+
+
 def extract_images_from_pdf(pdf_path:str,user_id:str,md5:str):
     """
     从PDF中提取所有嵌入的原始图片，保存到 data/extracted_images/{user_id}/{md5}/
@@ -79,11 +97,21 @@ def extract_images_from_pdf(pdf_path:str,user_id:str,md5:str):
             except Exception as err:
                 logger.error(f"提取图片失败: {err}")
                 continue
+        # 图表、流程图和部分表格由矢量路径绘制，page.get_images() 无法提取。
+        # 对此类页面保存整页预览，既让前端能看到视觉内容，也触发云端视觉理解。
+        if not page_images and _has_vector_graphics(page):
+            try:
+                page_file_name = f"p{page_num}_page.png"
+                page_pixmap = page.get_pixmap(matrix=pymupdf.Matrix(1, 1), alpha=False)
+                page_pixmap.save(os.path.join(output_dir, page_file_name))
+                page_images.append(page_file_name)
+            except Exception as err:
+                logger.error(f"渲染矢量图页面失败: {err}")
         result[page_num] = page_images
 
     doc.close()
     total_images = sum(len(v) for v in result.values())
-    logger.info(f"成功提取 {total_images} 张图片到 {output_dir}")
+    logger.info(f"成功提取 {total_images} 个视觉素材到 {output_dir}")
     return result
 
 def delete_image_directory(user_id: str, md5: str) -> bool:

@@ -192,9 +192,10 @@ class Neo4jGraphStore(GraphStore):
     async def search_entities(self,user_id:str,query:str,limit:int)->list[Entity]:
         """名称/展示名大小写无关的包含匹配（图谱检索候选词匹配、搜索框联想共用）"""
         rows = await self._run(
-            "MATCH (e:Entity) where e.user_id = $user_id AND"
-            "toLower(e.name) CONTAINS toLower($query) OR toLower(e.display_name) CONTAINS toLower($query)"
-            "RETURN e LIMIT $limit",
+            "MATCH (e:Entity) WHERE e.user_id = $user_id AND ("
+            "toLower(e.name) CONTAINS toLower($query) OR "
+            "toLower(e.display_name) CONTAINS toLower($query)"
+            ") RETURN e LIMIT $limit",
             {"user_id":user_id,"query":query,"limit":limit}
         )
         return [_to_entity(row["e"]) for row in rows]
@@ -560,21 +561,24 @@ class Neo4jGraphStore(GraphStore):
             {"user_id":user_id,"did":doc_id}
         )
         mention_rows = await self._run(
-            "MATCH (src:Doc)-[m:MENTIONS]->(e:Entity)"
-            "where src.id = $did and e.user_id = $user_id and src.user_id = $user_id "
-            "return m.id as id,src.id as source,e.id as target,e.name as ename,"
+            "MATCH (src:Doc)-[m:MENTIONS]->(e:Entity) "
+            "WHERE src.id = $did and e.user_id = $user_id and src.user_id = $user_id "
+            "RETURN m.id as id,src.id as source,e.id as target,e.name as ename,"
             "e.display_name as edisplay,e.type_id as etype",
             {"user_id":user_id,"did":doc_id}
         )
         entity_ids = {row["target"] for row in mention_rows}
+        rel_rows = []
         if entity_ids:
             rel_rows = await self._run(
-                "MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity)"
-                "where a.user_id = $user_id and b.user_id = $user_id and (a.id in $ids and b.id in $ids)"
-                "RETURN r.id as id,r.relation_type as relation_type,startNode(r).id as source,endNode(r).id as target",
+                "MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity) "
+                "WHERE a.user_id = $user_id and b.user_id = $user_id "
+                "AND a.id in $ids and b.id in $ids "
+                "RETURN r.id as id,r.relation_type as relation_type,"
+                "startNode(r).id as source,endNode(r).id as target",
                 {"user_id":user_id,"ids":list(entity_ids)}
             )
-        filename = doc_rows[0]['d'].get("filename") or None
+        filename = doc_rows[0]['d'].get("filename") if doc_rows else None
         nodes = [GraphNode(
             id=doc_id,
             label=filename or "文档",
@@ -825,7 +829,11 @@ class Neo4jGraphStore(GraphStore):
             hits.append(ChunkHit(
                 id=cid,kind=node.get("kind","doc"),source_id=node.get("source_id",""),
                 source_name=node.get("source_name",""),chunk_index=node.get("chunk_index",0),
-                text=node.get("text",""),score=rrf[cid],metadata=raw_scores.get(cid,{})
+                text=node.get("text",""),score=rrf[cid],page=node.get("page"),
+                image_paths=[
+                    path for path in (node.get("image_paths") or []) if isinstance(path,str)
+                ],
+                metadata=raw_scores.get(cid,{}),
             ))
         return hits
 
@@ -844,7 +852,11 @@ class Neo4jGraphStore(GraphStore):
             ChunkHit(
                 id=row["c"]["id"],kind=row["c"]["kind"] or "doc",source_id=row["c"]["source_id"] or "",
                 source_name=row["c"]["source_name"] or "",chunk_index=row["c"]["chunk_index"] or 0,
-                text=row['c'].get("text","") or "",score=None,metadata={"via":"mentions"},
+                text=row['c'].get("text","") or "",score=None,page=row["c"].get("page"),
+                image_paths=[
+                    path for path in (row["c"].get("image_paths") or []) if isinstance(path,str)
+                ],
+                metadata={"via":"mentions"},
             ) for row in rows
         ]
     async def clear_source_data(self, user_id: str, source_type: str, source_id: str) -> list[str]:

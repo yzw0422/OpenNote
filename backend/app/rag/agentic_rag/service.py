@@ -39,6 +39,7 @@ class AgenticRagService:
             query:str,
             user_id:str,
             thinking_callback:ThinkingCallback|None=None,
+            allow_web_search:bool=False,
     )->AgenticRagResult:
         plan = await self.planner.plan(query)
         await self._emit(
@@ -108,7 +109,12 @@ class AgenticRagService:
             }
         )
         await asyncio.sleep(0) #分帧；让各阶段落入不同事件循环tick,避免一次涌入前端
-        web_evidences = await self._maybe_search_web(query,answerability,thinking_callback)
+        web_evidences = await self._maybe_search_web(
+            query,
+            answerability,
+            thinking_callback,
+            allow_web_search=allow_web_search,
+        )
         fused_evidences = merge_evidence([*local_evidences,*web_evidences])
         await self._emit(
             thinking_callback,
@@ -141,12 +147,11 @@ class AgenticRagService:
             query:str,
             answerability:AnswerabilityResult,
             thinking_callback:ThinkingCallback|None,
+            allow_web_search:bool=False,
     )->list[Evidence]:
-        """web 兜底：answerability 判断不可答（或者显示给出web_queries）即触发.
-        planner 的allow_web_fallback 仅作为规划提示，不再一票否决——
-        本地知识接口（检索回来的证据与问题不相关）同样需要网络搜索；
-        硬开关收敛到 WebSearchClient 自身（WEB_SEARCH_ENABLED/provider/key）。
-        """
+        """仅在请求明确授权联网、且本地证据不足时执行 web 兜底。"""
+        if not allow_web_search:
+            return []
         if answerability.answerable and not answerability.web_queries:
             return []
         queries = answerability.web_queries or [query]
@@ -194,5 +199,6 @@ class AgenticRagService:
             "score":evidence.score,
             "url":evidence.url,
             "preview":evidence.content[:500],
+            "images":[image.model_dump() for image in evidence.images],
         }
 

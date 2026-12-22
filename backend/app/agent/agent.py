@@ -11,8 +11,10 @@ POST /chat/agent/resume         ──→ 读 pending=run-1（服务端取，不
 import asyncio
 import inspect
 import json
+import re
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from typing import Any
 
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, BaseMessage
@@ -22,6 +24,7 @@ from langgraph.types import Command
 from app.core.settings import settings
 from app.agent.agent_tools import (
     create_note_tool,
+    get_note_by_id_tool,
     get_note_stats_tool,
     get_related_notes_tool,
     get_today_reviews_tool,
@@ -31,10 +34,12 @@ from app.agent.agent_tools import (
     search_notes_tool,
     set_current_user_id,
     set_thinking_callback,
+    update_note_tool,
+    delete_note_tool,
     what_time_is_now,
 )
 from app.agent.agent_middleware import DEFAULT_APPROVAL_TOOLS, get_middleware
-from app.agent.agent_rag_tool import init_rag_guard, search_rag
+from app.agent.agent_rag_tool import init_rag_guard, search_rag, set_web_search_enabled
 from app.services.chat_timeline import append_timeline_event
 from app.agent.checkpoint.mysql_saver import MySQLCheckpointSaver
 from app.core.logger_handler import logger
@@ -71,10 +76,11 @@ class AgentFactory:
         """
         self.model = model
         self.api_key = api_key or settings.OPENAI_API_KEY or None
+        # 中间件构建依赖审批工具配置，必须先完成赋值再初始化中间件。
+        self.approval_tools = approval_tools or DEFAULT_APPROVAL_TOOLS
         self.default_tools = default_tools or self._get_default_tools()
         self.default_middleware = default_middleware or self._get_default_middleware()
         self.default_system_prompt = default_system_prompt or self._get_default_system_prompt()
-        self.approval_tools = approval_tools or DEFAULT_APPROVAL_TOOLS
 
     @staticmethod
     def _get_default_tools()->list[BaseTool]:
@@ -88,16 +94,18 @@ class AgentFactory:
                 mark_reviewed_tool,
                 get_today_reviews_tool,
                 get_note_stats_tool,
-                search_notes_tool
+                get_note_by_id_tool,
+                search_notes_tool,
+                update_note_tool,
+                delete_note_tool,
             ]
     def _get_default_middleware(self)->list:
         """获取默认中间件列表"""
-        try:
-            from app.agent.agent_middleware import get_middleware
-            return get_middleware(self.approval_tools)
-        except Exception as e:
-            logger.error(f"获取默认中间件失败: {e}")
-            return []
+        from app.agent.agent_middleware import get_middleware
+        middleware = get_middleware(self.approval_tools)
+        if not middleware:
+            raise RuntimeError("Agent 默认中间件为空，拒绝以降级模式启动")
+        return middleware
 
     @staticmethod
     def _get_default_system_prompt()->str:
@@ -156,13 +164,202 @@ def reset_checkpoint():
 def get_agent():
     return agent_factory.create_agent()
 
-def _build_chat_history(history:list[tuple]|None)->list[BaseMessage]:
-    """将[(user_msg,assistant_msg)]转化为Human/AIMessage 列表"""
-    chat_history = []
-    if history:
-        for user_msg,assistant_msg in history:
-            chat_history.append((HumanMessage(content=user_msg)))
-            chat_history.append((AIMessage(content=assistant_msg)))
+_HISTORY_TOOL_MAX_TURNS = 6
+_HISTORY_TOOL_MAX_CALLS = 8
+_HISTORY_TOOL_ARGS_CHARS = 1200
+_HISTORY_TOOL_OUTPUT_CHARS = 3000
+_HISTORY_TOOL_OUTPUT_LIMITS = {
+    # 默认笔记清单的目的就是让模型在后续轮次继续使用其中的 note_id。
+    "get_note_stats_tool": 6500,
+    # 笔记详情含正文，需要在后续轮次继续引用同一篇笔记时保留完整可用内容。
+    "get_note_by_id_tool": 12500,
+}
+_SENSITIVE_KEY_MARKERS = (
+    "token",
+    "password",
+    "passwd",
+    "secret",
+    "api_key",
+    "apikey",
+    "authorization",
+    "cookie",
+)
+_JWT_PATTERN = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$")
+
+
+def _is_sensitive_key(key:Any)->bool:
+    normalized = str(key).lower().replace("-","_")
+    return any(marker in normalized for marker in _SENSITIVE_KEY_MARKERS)
+
+
+def _redact_sensitive_tool_data(value:Any)->Any:
+    """递归隐藏工具参数中的凭证，避免时间线与历史上下文保存原始密钥。"""
+    if isinstance(value,dict):
+        return {
+            key: "[已脱敏]" if _is_sensitive_key(key) else _redact_sensitive_tool_data(item)
+            for key,item in value.items()
+        }
+    if isinstance(value,(list,tuple)):
+        return [_redact_sensitive_tool_data(item) for item in value]
+    if isinstance(value,str) and _JWT_PATTERN.fullmatch(value):
+        return "[已脱敏]"
+    return value
+
+
+def _clip_tool_text(value:Any,limit:int)->str:
+    """把工具参数或结果转换为有界文本，保留头部供模型继续推理。"""
+    if isinstance(value,BaseMessage):
+        text = _content_to_text(value.content)
+    elif isinstance(value,str):
+        text = value
+    elif value is None:
+        text = ""
+    else:
+        try:
+            text = json.dumps(value,ensure_ascii=False,default=str)
+        except Exception:
+            text = str(value)
+    if len(text)<=limit:
+        return text
+    suffix = "\n…（内容过长，已截断）"
+    return text[:max(0,limit-len(suffix))]+suffix
+
+
+def _bounded_tool_args(value:Any)->dict[str,Any]:
+    """工具调用参数必须是 dict；参数整体过长时包装为明确标注的截断文本。"""
+    clean = _redact_sensitive_tool_data(value)
+    if isinstance(clean,dict):
+        args = clean
+    elif clean in (None,""):
+        args = {}
+    else:
+        args = {"value":clean}
+    serialized = _clip_tool_text(args,_HISTORY_TOOL_ARGS_CHARS+1)
+    if len(serialized)<=_HISTORY_TOOL_ARGS_CHARS:
+        return args
+    return {"_truncated_arguments":_clip_tool_text(args,_HISTORY_TOOL_ARGS_CHARS)}
+
+
+def _tool_records_from_timeline(timeline:list[dict]|None)->list[dict[str,Any]]:
+    """从持久化时间线还原已完成的工具调用，忽略尚未返回的调用。"""
+    pending_by_id:dict[str,list[dict[str,Any]]] = {}
+    pending_by_name:dict[str,list[dict[str,Any]]] = {}
+    records:list[dict[str,Any]] = []
+
+    for event in timeline or []:
+        if not isinstance(event,dict) or event.get("type")!="thinking":
+            continue
+        stage = event.get("stage")
+        details = event.get("details")
+        if stage not in {"tool_start","tool_end","tool_error"}:
+            continue
+        if not isinstance(details,dict):
+            continue
+        tool = details.get("tool")
+        if not isinstance(tool,str) or not tool:
+            continue
+        call_id = details.get("tool_call_id")
+        call_id = str(call_id) if call_id not in (None,"") else None
+
+        if stage=="tool_start":
+            pending = {
+                "tool":tool,
+                "args":details.get("tool_input"),
+                "call_id":call_id,
+            }
+            if call_id:
+                pending_by_id.setdefault(call_id,[]).append(pending)
+            pending_by_name.setdefault(tool,[]).append(pending)
+            continue
+
+        started = None
+        if call_id and pending_by_id.get(call_id):
+            started = pending_by_id[call_id].pop(0)
+        if started is None and pending_by_name.get(tool):
+            started = pending_by_name[tool].pop(0)
+        if started is not None:
+            # 两个索引指向同一对象，完成时同步移除，避免无 ID 的后续事件误配。
+            if started.get("call_id") and pending_by_id.get(started["call_id"]):
+                pending_by_id[started["call_id"]].remove(started)
+            if pending_by_name.get(tool) and started in pending_by_name[tool]:
+                pending_by_name[tool].remove(started)
+
+        is_error = stage=="tool_error"
+        output = details.get("error") if is_error else details.get("tool_output")
+        records.append({
+            "tool":tool,
+            "args":started.get("args") if started else {},
+            "output":output,
+            "error":is_error,
+        })
+    return records
+
+
+def _historical_tool_messages(
+        timeline:list[dict]|None,
+        turn_index:int,
+        limit:int,
+)->list[BaseMessage]:
+    """把一轮历史工具轨迹还原为合法的 AIMessage(tool_calls)+ToolMessage 序列。"""
+    records = _tool_records_from_timeline(timeline)[-limit:] if limit>0 else []
+    if not records:
+        return []
+
+    tool_calls = []
+    tool_messages:list[BaseMessage] = []
+    for record_index,record in enumerate(records,start=1):
+        call_id = f"call_history_{turn_index}_{record_index}"
+        output_limit = _HISTORY_TOOL_OUTPUT_LIMITS.get(
+            record["tool"],
+            _HISTORY_TOOL_OUTPUT_CHARS,
+        )
+        tool_calls.append({
+            "name":record["tool"],
+            "args":_bounded_tool_args(record["args"]),
+            "id":call_id,
+            "type":"tool_call",
+        })
+        if record["error"]:
+            output = f"工具执行失败：{_clip_tool_text(record['output'],output_limit)}"
+        else:
+            output = _clip_tool_text(record["output"],output_limit)
+            if not output:
+                output = "工具已执行，但没有返回可展示的结果。"
+        tool_messages.append(ToolMessage(
+            content=output,
+            tool_call_id=call_id,
+            name=record["tool"],
+            status="error" if record["error"] else "success",
+        ))
+    return [AIMessage(content="",tool_calls=tool_calls),*tool_messages]
+
+
+def _build_chat_history(
+        history:list[tuple]|None,
+        timelines:list[list[dict]]|None=None,
+)->list[BaseMessage]:
+    """将旧轮次还原为 Human/工具调用/工具结果/AI 消息，供下一轮模型使用。"""
+    turns = list(history or [])
+    timeline_rows = list(timelines or [])
+    tool_budget = _HISTORY_TOOL_MAX_CALLS
+    messages_by_turn:dict[int,list[BaseMessage]] = {}
+
+    # 只回填最近若干轮中的最近工具调用，优先保留最新的执行事实。
+    for turn_index in range(len(turns)-1,max(-1,len(turns)-_HISTORY_TOOL_MAX_TURNS-1),-1):
+        if tool_budget<=0:
+            break
+        timeline = timeline_rows[turn_index] if turn_index<len(timeline_rows) else []
+        count = min(tool_budget,len(_tool_records_from_timeline(timeline)))
+        selected = _historical_tool_messages(timeline,turn_index,count)
+        if selected:
+            messages_by_turn[turn_index] = selected
+            tool_budget -= count
+
+    chat_history:list[BaseMessage] = []
+    for turn_index,(user_msg,assistant_msg) in enumerate(turns):
+        chat_history.append(HumanMessage(content=user_msg))
+        chat_history.extend(messages_by_turn.get(turn_index,[]))
+        chat_history.append(AIMessage(content=assistant_msg))
     return chat_history
 
 def _content_to_text(content)->str:
@@ -196,7 +393,7 @@ def _collect_steps(messages:list[BaseMessage])->list[dict]:
             steps.append({
                 "thought":None,
                 "tool":tool_call.get("name"),
-                "tool_input":tool_call.get("args"),
+                "tool_input":_redact_sensitive_tool_data(tool_call.get("args")),
                 "tool_output":tool_output
             })
     return steps
@@ -205,6 +402,7 @@ async def get_agent_response(
         history:list[tuple]|None=None,
         user_id:str|None=None,
         custom_tools:list[BaseTool]|None=None,
+        timelines:list[list[dict]]|None=None,
         **kwargs
 ):
     """获取Agent响应（使用工厂创建实例）"""
@@ -224,7 +422,7 @@ async def get_agent_response(
         agent = agent_factory.create_agent(custom_tools=custom_tools,**kwargs)
 
         #2.构建历史消息
-        chat_history = _build_chat_history(history)
+        chat_history = _build_chat_history(history,timelines)
         config = {"configurable":{"thread_id":thread_id}}
         state = await agent.ainvoke(
             input={"messages":[*chat_history,HumanMessage(content=query)]},
@@ -268,6 +466,25 @@ async def get_agent_response(
 def _thread_config(run_id:str)->dict:
     """返回线程配置字典"""
     return {"configurable":{"thread_id":run_id}}
+
+
+def _system_prompt_for_run(rag_context:str,pre_retrieval_enabled:bool)->str:
+    """按本轮检索模式渲染系统提示，避免关闭前置检索后遗留空的 {context}。"""
+    if rag_context:
+        context_text = rag_context
+    elif pre_retrieval_enabled:
+        context_text = (
+            "本轮已执行前置检索，但没有找到可注入的资料。不要声称已经检索到资料；"
+            "如需继续查找，可按需调用相关工具。"
+        )
+    else:
+        context_text = (
+            "本轮未启用前置检索。若回答需要用户的笔记、知识库或文档依据，"
+            "请主动调用 search_rag 按需检索；无需本地资料时可直接回答。"
+        )
+    return load_prompt("main_prompt").replace("{context}",context_text)
+
+
 async def _last_human_query(messages:list[BaseMessage])->str:
     """取state中最后一个HumanMessage作为原始query."""
     for msg in reversed(messages):
@@ -477,6 +694,15 @@ def _tool_call_id(event:dict,event_data:dict)->str|None:
         value = event.get("run_id")
     return str(value) if value else None
 
+
+def _is_internal_rag_model_event(event:dict)->bool:
+    """工具内 Agentic RAG 的规划/评估模型事件不得进入主回答流。"""
+    return (
+        event.get("event") in {"on_chat_model_stream","on_chat_model_end"}
+        and "internal_rag" in (event.get("tags") or [])
+    )
+
+
 async def _emit_agent_event(agent,inputs,config,thinking_queue,full_response,timeline):
     """执行 astream_event 并转发thinking/response 事件
     返回 （interrupted_payload_or_None,error_str_or_None）
@@ -507,6 +733,8 @@ async def _emit_agent_event(agent,inputs,config,thinking_queue,full_response,tim
         async for event in agent.astream_events(inputs,config=config,version="v2"):
             event_type = event.get("event")
             event_data = event.get("data") or {}
+            if _is_internal_rag_model_event(event):
+                continue
             if event_type=="on_chat_model_stream":
                 chunk = event_data.get("chunk")
                 if getattr(chunk,"tool_call_chunks",None):
@@ -526,7 +754,9 @@ async def _emit_agent_event(agent,inputs,config,thinking_queue,full_response,tim
                                     {
                                         "tool":tool,
                                         "tool_call_id":tool_call_id,
-                                        "tool_input":event_data.get("input"),
+                                        "tool_input":_redact_sensitive_tool_data(
+                                            event_data.get("input")
+                                        ),
                                     })
             elif event_type=="on_tool_end":
                 tool=event.get("name","unknown_tool")
@@ -566,6 +796,8 @@ async def get_agent_stream_response(
         custom_tools:list[BaseTool]=None,
         rag_context:str="",
         rag_searched_queries:list[str]|None=None,
+        pre_retrieval_enabled:bool=False,
+        web_search_enabled:bool=False,
         initial_timeline:list[dict]|None=None,
         is_disconnected:Callable[[],Awaitable[bool]]|None=None,
         **kwargs
@@ -599,6 +831,7 @@ async def get_agent_stream_response(
                     set_current_user_id(user_id)
                     set_thinking_callback(thinking_callback)
                     init_rag_guard(rag_searched_queries)
+                    set_web_search_enabled(web_search_enabled)
 
                     # 顶层守卫：仍在等审批时拒绝新问题；已审批完成的历史pending
                     # (thread被保留供查看)放行，其pending 会在下次中断时被覆盖。
@@ -606,11 +839,13 @@ async def get_agent_stream_response(
                     if pending:
                         agent_result_holder['error'] = "PENDING_EXISTS"
                         return
-                    history = await sm.session_manager.get_history(session_id,user_id)
-                    chat_history = _build_chat_history(history)
-                    system_prompt =(
-                        load_prompt("main_prompt").replace("{context}",rag_context)
-                        if rag_context else agent_factory.default_system_prompt
+                    session_data = await sm.session_manager.get_session(session_id,user_id)
+                    history = session_data.get("history",[])
+                    timelines = session_data.get("timelines",[])
+                    chat_history = _build_chat_history(history,timelines)
+                    system_prompt = _system_prompt_for_run(
+                        rag_context,
+                        pre_retrieval_enabled,
                     )
                     agent = agent_factory.create_agent(
                         custom_tools=custom_tools,

@@ -11,7 +11,7 @@ import type {
   RelatedNote,
 } from '@/types'
 
-export const MOCK_NOTES_ENABLED = true
+export const MOCK_NOTES_ENABLED = false
 /** 笔记 AI 内联补全单独走真实后端，其他笔记接口继续使用 Mock。 */
 export const MOCK_NOTE_AUTOCOMPLETE_ENABLED = false
 

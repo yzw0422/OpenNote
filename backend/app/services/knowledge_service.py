@@ -435,14 +435,14 @@ class KnowledgeService:
                             }
                             for i, d in enumerate(result.documents)
                         ]
-                        asyncio.create_task(
-                            maybe_schedule_doc_extraction(
-                                user_id,
-                                result.md5,
-                                result.filename,
-                                full_text,
-                                graph_chunk,
-                            )
+                        # 完成事件发出前必须先登记 graph_docs；否则前端收到 finish
+                        # 立即刷新列表时，文档注册任务可能还没执行，列表会暂时缺项。
+                        await maybe_schedule_doc_extraction(
+                            user_id,
+                            result.md5,
+                            result.filename,
+                            full_text,
+                            graph_chunk,
                         )
                     except Exception as e:
                         logger.info(f"触发文档图谱抽取失败 filename={result.filename}:{e}")

@@ -3,7 +3,6 @@ export default {
   menu: {
     notes: '笔记',
     chat: 'AI对话',
-    sessions: '会话管理',
     review: '每日回顾',
     knowledge: '知识库',
     graph: '知识图谱',
@@ -316,6 +315,8 @@ export default {
     entitiesGroup: '实体',
     notesGroup: '笔记',
     allTypes: '全部类型',
+    allDocuments: '全部文档',
+    documentFilter: '按文档筛选',
     refresh: '刷新',
     retry: '重试',
     emptyMessage: '暂无图谱数据',

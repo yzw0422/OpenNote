@@ -109,7 +109,10 @@ class AnswerabilityEvaluator:
       .replace("{evidence}",_format_evidence(evidences))
       .replace("{evidences}",_format_evidence(evidences))
     )
-    response = await  model.ainvoke(prompt)
+    response = await model.ainvoke(
+      prompt,
+      config={"tags": ["internal_rag"]},
+    )
     content = getattr(response,"content",response)
     if not isinstance(content,str):
       raise ValueError("Response content is not a string.")

@@ -3,7 +3,6 @@ export default {
   menu: {
     notes: 'Notes',
     chat: 'AI Chat',
-    sessions: 'Sessions',
     review: 'Daily Review',
     knowledge: 'Knowledge Base',
     graph: 'Knowledge Graph',
@@ -316,6 +315,8 @@ export default {
     entitiesGroup: 'Entities',
     notesGroup: 'Notes',
     allTypes: 'All types',
+    allDocuments: 'All documents',
+    documentFilter: 'Filter by document',
     refresh: 'Refresh',
     retry: 'Retry',
     emptyMessage: 'No graph data',

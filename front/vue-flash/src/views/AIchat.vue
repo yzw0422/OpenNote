@@ -3,11 +3,12 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { chatApi } from '@/api/chat'
+import ChatEvidenceImages from '@/components/chat/ChatEvidenceImages.vue'
 import { useChatStore } from '../stores/chat'
 import type { ChatMessage } from '../stores/chat'
 import { markdownToHtml } from '@/utils/markdown'
-import type { ChatSSEEvent, ChatTimelineEvent } from '@/types'
-import robotIcon from '../assets/AIchaticon/robot.svg' // AI 助手机器人图标
+import type { ChatSSEEvent, ChatTimelineEvent, PreRetrievalMode } from '@/types'
+import openNoteLogo from '../assets/AIchaticon/opennote-ai-logo.png'
 import userIcon from '../assets/layoutasideicon/ic_public_contacts.svg' // 用户头像图标
 
 interface ThinkingItem {
@@ -49,7 +50,54 @@ const chatStore = useChatStore()
 
 const inputMessage = ref('') // 输入框内容
 const listEndRef = ref<HTMLElement | null>(null) // 消息列表底部锚点，用于自动滚动
-const suggestions = ['今天天气怎么样？', '解释一下什么是大模型', '推荐几个学习AI的网站'] // 欢迎页快捷问题
+const welcomeCases = [
+  {
+    tag: '笔记复盘',
+    title: '串起项目进展',
+    prompt: '梳理“项目复盘”相关笔记，汇总进展、风险与下一步待办。',
+  },
+  {
+    tag: '图文取证',
+    title: '从图表里找答案',
+    prompt: '找出知识库中含关键图表的页面，概括数据并带我看原图。',
+  },
+  {
+    tag: '知识关联',
+    title: '发现记录之间的连接',
+    prompt: '把提到同一主题的笔记和文档串起来，说明它们如何关联。',
+  },
+  {
+    tag: '每日回顾',
+    title: '把今天的笔记复习完',
+    prompt: '根据今日回顾任务生成 3 道复习题，并标出对应的原笔记。',
+  },
+] // 欢迎页 OpenNote 专属案例
+const PRE_RETRIEVAL_STORAGE_KEY = 'opennote.pre_retrieval_mode'
+const WEB_SEARCH_STORAGE_KEY = 'opennote.web_search_enabled'
+
+function loadPreRetrievalMode(): PreRetrievalMode {
+  try {
+    return localStorage.getItem(PRE_RETRIEVAL_STORAGE_KEY) === 'pre_retrieval'
+      ? 'pre_retrieval'
+      : 'on_demand'
+  } catch {
+    return 'on_demand'
+  }
+}
+
+/** 默认按需检索；用户选择写入本地偏好，后续请求显式携带该模式 */
+const preRetrievalMode = ref<PreRetrievalMode>(loadPreRetrievalMode())
+
+function loadWebSearchEnabled(): boolean {
+  try {
+    return localStorage.getItem(WEB_SEARCH_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+/** 联网兜底默认关闭，只有用户明确开启后才允许 RAG 把查询发往外部搜索 */
+const webSearchEnabled = ref(loadWebSearchEnabled())
 /** 防止创建会话期间重复发送 */
 const sending = ref(false)
 /** 是否正在流式生成 */
@@ -72,8 +120,25 @@ const lastQuery = ref('')
 /** 当前请求控制器 */
 let controller: AbortController | null = null
 
+watch(preRetrievalMode, (mode) => {
+  try {
+    localStorage.setItem(PRE_RETRIEVAL_STORAGE_KEY, mode)
+  } catch {
+    // 浏览器禁用存储时仍保持本次页面内选择
+  }
+})
+
+watch(webSearchEnabled, (enabled) => {
+  try {
+    localStorage.setItem(WEB_SEARCH_STORAGE_KEY, String(enabled))
+  } catch {
+    // 浏览器禁用存储时仅保留本次页面内选择
+  }
+})
+
 const STAGE_LABELS: Record<string, string> = {
   agentic_plan: '规划检索',
+  agent_thinking: '分析问题',
   query_entity_extraction: '抽取实体',
   local_retriever: '本地检索',
   answerability: '可答性评估',
@@ -212,6 +277,20 @@ const timelineEntries = computed(() => buildTimelineEntries(activityEvents.value
 function messageTimelineEntries(message: ChatMessage, index: number): TimelineEntry[] {
   if (index === liveTimelineMessageIndex.value) return timelineEntries.value
   return buildTimelineEntries(activityEventsFromTimeline(message.timeline))
+}
+
+/**
+ * 请求尚未产生事件，或最新事件仍是思考/工具阶段时，才视为 AI 正在思考。
+ * 回答 token 开始输出后动画停下；后续再次调用工具时会自动恢复。
+ */
+const isThinkingActive = computed(() => {
+  if (!streaming.value) return false
+  const latest = activityEvents.value[activityEvents.value.length - 1]
+  return !latest || latest.kind === 'thinking'
+})
+
+function isMessageThinking(messageIndex: number) {
+  return messageIndex === liveTimelineMessageIndex.value && isThinkingActive.value
 }
 
 /** 有消息即视为对话态，用于切换欢迎页与消息列表 */
@@ -523,7 +602,16 @@ async function send(text: string = inputMessage.value) {
     await scrollToBottom()
 
     await runStream(sessionId, (handlers, signal) =>
-      chatApi.queryStream({ query: content, session_id: sessionId }, handlers, signal),
+      chatApi.queryStream(
+        {
+          query: content,
+          session_id: sessionId,
+          pre_retrieval_mode: preRetrievalMode.value,
+          web_search_enabled: webSearchEnabled.value,
+        },
+        handlers,
+        signal,
+      ),
     )
   } catch (error) {
     alert(error instanceof Error ? error.message : '发送失败')
@@ -556,7 +644,16 @@ async function retryLast() {
   errorMessage.value = ''
   interrupt.value = null
   await runStream(sessionId, (handlers, signal) =>
-    chatApi.queryStream({ query: lastQuery.value, session_id: sessionId }, handlers, signal),
+    chatApi.queryStream(
+      {
+        query: lastQuery.value,
+        session_id: sessionId,
+        pre_retrieval_mode: preRetrievalMode.value,
+        web_search_enabled: webSearchEnabled.value,
+      },
+      handlers,
+      signal,
+    ),
   )
 }
 
@@ -616,21 +713,46 @@ function reset() {
       正在加载会话…
     </div>
 
-    <!-- 欢迎态：头像、标题与快捷问题 -->
+    <!-- 欢迎态：OpenNote 品牌介绍与可点击案例 -->
     <div v-else-if="!hasConversation" class="welcome">
-      <span class="avatar"
-        ><img src="../assets/AIchaticon/ic_gallery_discover.svg" alt="AI 助手"
-      /></span>
-      <h1 class="title">你好！我是你的AI助手，有什么可以帮你的？</h1>
-      <div class="suggestions">
+      <div class="welcome-intro">
+        <span class="avatar">
+          <img :src="openNoteLogo" alt="OpenNote" />
+        </span>
+        <span class="eyebrow">OpenNote · 你的知识问答搭档</span>
+      </div>
+      <h1 class="title">
+        <span>让每一篇记录，</span>
+        <strong>都能接着回答你。</strong>
+      </h1>
+      <p class="subtitle">从笔记、知识库和关系图谱中寻找依据，把答案、原图和出处一起带回来。</p>
+      <div class="case-heading">
+        <span>从一个 OpenNote 案例开始</span>
+        <span class="case-heading-hint">点击即可提问</span>
+      </div>
+      <div class="welcome-cases">
         <button
-          v-for="suggestion in suggestions"
-          :key="suggestion"
-          class="suggestion"
+          v-for="(item, index) in welcomeCases"
+          :key="item.tag"
+          class="welcome-case"
           type="button"
-          @click="useSuggestion(suggestion)"
+          @click="useSuggestion(item.prompt)"
         >
-          {{ suggestion }}
+          <span class="case-index">{{ String(index + 1).padStart(2, '0') }}</span>
+          <span class="case-copy">
+            <span class="case-meta">{{ item.tag }}</span>
+            <strong>{{ item.title }}</strong>
+            <span class="case-prompt">{{ item.prompt }}</span>
+          </span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M7 17 17 7M8 7h9v9"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
         </button>
       </div>
     </div>
@@ -647,19 +769,33 @@ function reset() {
           class="message assistant"
         >
           <span class="bubble-avatar assistant-avatar">
-            <img :src="robotIcon" alt="AI 助手" />
+            <img :src="openNoteLogo" alt="OpenNote" />
           </span>
           <div class="agent-timeline">
             <template v-for="entry in messageTimelineEntries(message, index)" :key="entry.key">
               <div v-if="entry.kind === 'thought'" class="thinking">
                 <button
                   class="thinking-head"
+                  :class="{ active: isMessageThinking(index) }"
                   type="button"
                   :aria-expanded="thinkingOpen"
                   @click="thinkingOpen = !thinkingOpen"
                 >
-                  <span class="thinking-status" :class="{ active: streaming }"></span>
-                  <span class="thinking-title">思考过程</span>
+                  <span
+                    class="thinking-status"
+                    :class="{ active: isMessageThinking(index) }"
+                    aria-hidden="true"
+                  ></span>
+                  <span class="thinking-title">
+                    {{ isMessageThinking(index) ? '正在思考' : '思考过程' }}
+                  </span>
+                  <span
+                    v-if="isMessageThinking(index)"
+                    class="thinking-ellipsis"
+                    aria-hidden="true"
+                  >
+                    <i></i><i></i><i></i>
+                  </span>
                   <span class="thinking-count">{{ entry.items.length }}</span>
                   <svg
                     class="chevron"
@@ -684,9 +820,15 @@ function reset() {
                     v-for="(item, itemIndex) in entry.items"
                     :key="itemIndex"
                     class="thinking-item"
+                    :class="{
+                      current: isMessageThinking(index) && itemIndex === entry.items.length - 1,
+                    }"
                   >
                     <span class="thinking-stage">{{ stageLabel(item.stage) }}</span>
-                    <p class="thinking-content">{{ item.content }}</p>
+                    <div class="thinking-main">
+                      <p class="thinking-content">{{ item.content }}</p>
+                      <ChatEvidenceImages :details="item.details" />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -764,7 +906,7 @@ function reset() {
         <!-- 已完成的历史轮次使用普通消息气泡 -->
         <div v-else class="message" :class="message.role">
           <span v-if="message.role === 'assistant'" class="bubble-avatar assistant-avatar">
-            <img :src="robotIcon" alt="AI 助手" />
+            <img :src="openNoteLogo" alt="OpenNote" />
           </span>
           <div
             v-if="message.content && message.role === 'assistant'"
@@ -829,6 +971,42 @@ function reset() {
         :disabled="chatStore.historyLoading || sending"
         @keydown="onKeydown"
       ></textarea>
+      <div class="composer-options">
+        <div class="retrieval-mode-switch" role="group" aria-label="前置检索模式">
+          <span class="retrieval-mode-label">检索模式</span>
+          <button
+            type="button"
+            :class="{ active: preRetrievalMode === 'on_demand' }"
+            :aria-pressed="preRetrievalMode === 'on_demand'"
+            :disabled="streaming || sending"
+            title="不预先运行检索，由 AI 在需要时调用检索工具（默认）"
+            @click="preRetrievalMode = 'on_demand'"
+          >
+            按需
+          </button>
+          <button
+            type="button"
+            :class="{ active: preRetrievalMode === 'pre_retrieval' }"
+            :aria-pressed="preRetrievalMode === 'pre_retrieval'"
+            :disabled="streaming || sending"
+            title="每次回答前先运行 Agentic RAG 检索"
+            @click="preRetrievalMode = 'pre_retrieval'"
+          >
+            前置
+          </button>
+        </div>
+        <button
+          class="web-search-toggle"
+          type="button"
+          :class="{ active: webSearchEnabled }"
+          :aria-pressed="webSearchEnabled"
+          :disabled="streaming || sending"
+          title="允许在本地证据不足时把查询发送到外部搜索；默认关闭"
+          @click="webSearchEnabled = !webSearchEnabled"
+        >
+          联网兜底 · {{ webSearchEnabled ? '开' : '关' }}
+        </button>
+      </div>
       <button
         v-if="streaming"
         class="send stop"
@@ -925,13 +1103,20 @@ function reset() {
 
 /* 欢迎态容器：居中展示 */
 .welcome {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 24px;
+  justify-content: center;
   text-align: center;
-  padding: 40px 0;
+  padding: 32px 0 24px;
+}
+
+.welcome-intro {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
 }
 
 /* 欢迎态头像 */
@@ -939,57 +1124,186 @@ function reset() {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 65px;
-  height: 65px;
-  margin-top: 88px;
-  border-radius: 20px;
-  background-color: var(--accent-soft);
+  width: 70px;
+  height: 60px;
+  padding: 3px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border-color));
+  border-radius: 17px;
+  background: #fff;
   box-sizing: border-box;
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--accent) 12%, transparent);
 
   img {
-    width: 35px;
-    height: 35px;
+    display: block;
+    width: 100%;
+    height: 100%;
     object-fit: contain;
   }
 }
 
-/* 欢迎态标题 */
-.title {
-  max-width: 640px;
-  margin: 0;
-  font-family: 'Noto Serif SC', serif;
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--text-primary);
+.eyebrow {
+  color: var(--text-secondary);
+  font-family: 'Noto Sans SC', sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
 }
 
-/* 快捷问题：胶囊按钮 */
-.suggestions {
+/* 欢迎态标题 */
+.title {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 12px;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 640px;
+  margin: 16px 0 0;
+  font-family: 'Noto Serif SC', serif;
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
 
-  .suggestion {
+  strong {
+    color: var(--accent);
+    font-weight: inherit;
+  }
+}
+
+.subtitle {
+  max-width: 620px;
+  margin: 12px 0 0;
+  color: var(--text-secondary);
+  font-family: 'Noto Sans SC', sans-serif;
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.case-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: min(760px, 100%);
+  margin: 26px 0 10px;
+  color: var(--text-secondary);
+  font-family: 'Noto Sans SC', sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.case-heading-hint {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+/* OpenNote 专属案例入口 */
+.welcome-cases {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: min(760px, 100%);
+  text-align: left;
+
+  .welcome-case {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 12px;
+    min-height: 104px;
+    padding: 15px 16px;
     border: 1px solid var(--border-color);
-    border-radius: 999px;
-    background-color: var(--bg-card);
-    color: var(--text-secondary);
-    font-size: 14px;
-    line-height: 20px;
-    padding: 9px 18px;
+    border-radius: 16px;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font-family: 'Noto Sans SC', sans-serif;
+    text-align: left;
     cursor: pointer;
     transition:
-      color 0.2s,
       border-color 0.2s,
-      background-color 0.2s;
+      box-shadow 0.2s,
+      transform 0.2s;
 
     &:hover {
-      color: var(--accent);
-      border-color: var(--accent);
-      background-color: var(--accent-active-bg);
+      border-color: color-mix(in srgb, var(--accent) 45%, var(--border-color));
+      box-shadow: 0 12px 30px color-mix(in srgb, var(--accent) 8%, transparent);
+      transform: translateY(-2px);
     }
+
+    &:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    > svg {
+      margin-top: 2px;
+      color: var(--text-muted);
+      transition:
+        color 0.2s,
+        transform 0.2s;
+    }
+
+    &:hover > svg {
+      color: var(--accent);
+      transform: translate(2px, -2px);
+    }
+  }
+}
+
+/* 案例文案 */
+.case-index {
+  color: color-mix(in srgb, var(--accent) 70%, var(--text-muted));
+  font-family: 'Noto Serif SC', serif;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+}
+
+.case-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.case-meta {
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: 0.08em;
+}
+
+.case-copy strong {
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.case-prompt {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* 移动端收敛为单列案例，避免压缩标题与输入区。 */
+@media (max-width: 640px) {
+  .title {
+    font-size: 28px;
+  }
+
+  .welcome-cases {
+    grid-template-columns: 1fr;
+  }
+
+  .welcome-case {
+    min-height: 92px;
+  }
+
+  .case-heading-hint {
+    display: none;
   }
 }
 
@@ -1001,9 +1315,11 @@ function reset() {
   overflow: hidden;
 
   .thinking-head {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 8px;
+    overflow: hidden;
     width: 100%;
     padding: 10px 14px;
     border: none;
@@ -1013,25 +1329,83 @@ function reset() {
     font-size: 13px;
     cursor: pointer;
 
+    &::before {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        105deg,
+        transparent 20%,
+        color-mix(in srgb, var(--accent) 12%, transparent) 48%,
+        transparent 76%
+      );
+      content: '';
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-100%);
+    }
+
+    > * {
+      position: relative;
+      z-index: 1;
+    }
+
     &:hover {
       color: var(--text-primary);
+    }
+
+    &.active {
+      color: var(--accent);
+
+      &::before {
+        opacity: 1;
+        animation: thinking-sweep 1.9s ease-in-out infinite;
+      }
     }
   }
 
   .thinking-status {
-    width: 7px;
-    height: 7px;
+    box-sizing: border-box;
+    width: 10px;
+    height: 10px;
+    flex-shrink: 0;
+    border: 2px solid transparent;
     border-radius: 50%;
     background-color: var(--text-muted);
 
     &.active {
-      background-color: var(--accent);
-      animation: thinking-pulse 1.1s ease-in-out infinite;
+      border-color: var(--accent-soft);
+      border-top-color: var(--accent);
+      border-right-color: var(--accent);
+      background-color: transparent;
+      animation: chat-spin 0.82s linear infinite;
     }
   }
 
   .thinking-title {
     font-weight: 500;
+  }
+
+  .thinking-ellipsis {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: -2px;
+
+    i {
+      width: 3px;
+      height: 3px;
+      border-radius: 50%;
+      background-color: var(--accent);
+      animation: thinking-dot 1.1s ease-in-out infinite;
+
+      &:nth-child(2) {
+        animation-delay: 0.16s;
+      }
+
+      &:nth-child(3) {
+        animation-delay: 0.32s;
+      }
+    }
   }
 
   .thinking-count {
@@ -1069,6 +1443,16 @@ function reset() {
     font-family: 'Noto Sans SC', sans-serif;
     font-size: 12px;
     line-height: 1.5;
+
+    &.current {
+      .thinking-stage {
+        animation: thinking-stage-breathe 1.35s ease-in-out infinite;
+      }
+
+      .thinking-content {
+        color: var(--text-primary);
+      }
+    }
   }
 
   .thinking-stage {
@@ -1083,6 +1467,11 @@ function reset() {
     margin: 0;
     color: var(--text-secondary);
     word-break: break-word;
+  }
+
+  .thinking-main {
+    flex: 1;
+    min-width: 0;
   }
 }
 
@@ -1410,10 +1799,13 @@ function reset() {
 
     /* AI 助手头像：强调色 */
     &.assistant-avatar {
-      background-color: var(--accent-soft);
+      border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border-color));
+      background: #fff;
 
       img {
-        filter: var(--icon-accent);
+        width: 28px;
+        height: 24px;
+        filter: none;
       }
     }
 
@@ -1561,7 +1953,7 @@ function reset() {
 /* 输入区容器 */
 .composer {
   position: relative;
-  height: 90px;
+  height: 108px;
   margin: 0 0 24px;
   border: 1px solid var(--border-color);
   border-radius: 24px;
@@ -1578,9 +1970,9 @@ function reset() {
   .input {
     display: block;
     width: 100%;
-    height: 90%;
+    height: 100%;
     box-sizing: border-box;
-    padding: 16px 64px 16px 18px;
+    padding: 16px 64px 48px 18px;
     border: none;
     outline: none;
     resize: none;
@@ -1599,6 +1991,105 @@ function reset() {
       opacity: 0.6;
       cursor: not-allowed;
     }
+  }
+
+  .composer-options {
+    position: absolute;
+    z-index: 1;
+    bottom: 11px;
+    left: 16px;
+    right: 60px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .retrieval-mode-switch {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+    padding: 3px;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--bg-soft);
+
+    button {
+      padding: 3px 8px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: 'Noto Sans SC', sans-serif;
+      font-size: 11px;
+      line-height: 18px;
+      cursor: pointer;
+      transition:
+        color 0.18s,
+        background 0.18s,
+        box-shadow 0.18s;
+
+      &:hover:not(:disabled) {
+        color: var(--text-primary);
+      }
+
+      &.active {
+        background: var(--bg-card);
+        color: var(--accent);
+        box-shadow: 0 1px 4px rgb(15 23 42 / 10%);
+      }
+
+      &:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+    }
+  }
+
+  .web-search-toggle {
+    flex-shrink: 1;
+    min-width: 0;
+    padding: 4px 8px;
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+    border-radius: 9px;
+    background: var(--bg-soft);
+    color: var(--text-muted);
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 10px;
+    line-height: 18px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      color 0.18s,
+      border-color 0.18s,
+      background 0.18s;
+
+    &:hover:not(:disabled) {
+      color: var(--text-primary);
+    }
+
+    &.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    &:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+  }
+
+  .retrieval-mode-label {
+    padding: 0 5px 0 7px;
+    color: var(--text-muted);
+    font-family: 'Noto Sans SC', sans-serif;
+    font-size: 10px;
+    line-height: 18px;
+    white-space: nowrap;
   }
 
   /* 发送按钮 */
@@ -1647,13 +2138,36 @@ function reset() {
   }
 }
 
-@keyframes thinking-pulse {
+@keyframes thinking-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  55%,
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes thinking-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.28;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes thinking-stage-breathe {
   0%,
   100% {
-    opacity: 1;
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
   }
   50% {
-    opacity: 0.35;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
   }
 }
 
@@ -1667,6 +2181,25 @@ function reset() {
   30% {
     transform: translateY(-4px);
     opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking {
+    .thinking-head::before {
+      animation: none !important;
+    }
+
+    .thinking-status.active {
+      border-color: var(--accent);
+      background-color: var(--accent);
+      animation: none !important;
+    }
+
+    .thinking-ellipsis i,
+    .thinking-item.current .thinking-stage {
+      animation: none !important;
+    }
   }
 }
 </style>

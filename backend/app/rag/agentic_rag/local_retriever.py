@@ -15,7 +15,7 @@ from app.db.db_config import AsyncSessionLocal
 from app.graph.schemas.graph import ChunkHit
 from app.graph.storage import get_graph_store
 from app.rag.agentic_rag.query_entity_extractor import QueryEntityExtractor
-from app.rag.agentic_rag.schema import Evidence,RetrievalStep
+from app.rag.agentic_rag.schema import Evidence,EvidenceImage,RetrievalStep
 from app.graph.storage.neo4j_graph_store import Neo4jGraphStore
 from sqlalchemy.util import await_only
 
@@ -123,13 +123,31 @@ class LocalRetriever:
     @staticmethod
     def _chunk_to_evidence(hit:ChunkHit)->Evidence:
         """将ChunkHit 转换为Evidence"""
+        images: list[EvidenceImage] = []
+        if hit.kind == "doc" and hit.source_id:
+            document = hit.source_name or "知识库文档"
+            images = [
+                EvidenceImage(
+                    url=f"/knowledge/image/{hit.source_id}/{path}",
+                    document=document,
+                    page=hit.page,
+                )
+                for path in hit.image_paths
+            ]
         return Evidence(
             id=hit.id,
             source="note" if hit.kind is None else "knowledge_base",
             title=hit.source_name or ("笔记" if hit.kind is None else "知识库文档"),
             content=hit.text,
             score=hit.score,
-            metadata={"source_id": hit.source_id,"chunk_index": hit.chunk_index,**hit.metadata},
+            images=images,
+            metadata={
+                "source_id": hit.source_id,
+                "chunk_index": hit.chunk_index,
+                "page": hit.page,
+                "image_paths": hit.image_paths,
+                **hit.metadata,
+            },
         )
 
 

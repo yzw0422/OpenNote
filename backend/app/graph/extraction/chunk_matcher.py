@@ -16,7 +16,7 @@ def _get_splitter() -> RecursiveCharacterTextSplitter:
         _splitter = RecursiveCharacterTextSplitter(
             chunk_size=document_config['chunk_size'],
             chunk_overlap=document_config['chunk_overlap'],
-            split_char=document_config['split_char'],
+            separators=document_config['separators'],
         )
     return _splitter
 

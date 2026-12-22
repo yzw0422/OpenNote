@@ -109,6 +109,9 @@ export interface ChatSessionDetail {
   timelines?: ChatTimelineEvent[][]
 }
 
+/** 前置检索模式：按需由 Agent 决定，或在回答前强制运行 Agentic RAG */
+export type PreRetrievalMode = 'on_demand' | 'pre_retrieval'
+
 /** 助手消息中持久化的思考、工具和回答事件时间线 */
 export interface ChatTimelineEvent {
   type: 'thinking' | 'response'
@@ -116,6 +119,13 @@ export interface ChatTimelineEvent {
   stage?: string
   content?: string
   details?: Record<string, unknown>
+}
+
+/** 检索证据关联的知识库图片；url 需要携带 JWT 获取二进制内容 */
+export interface ChatEvidenceImage {
+  url: string
+  document?: string
+  page?: number | null
 }
 
 /** 会话待审批中断信息 */

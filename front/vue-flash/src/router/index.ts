@@ -28,9 +28,14 @@ const router = createRouter({
         },
         { path: 'notes/:id', name: 'note', component: () => import('@/views/NoteEditor.vue') },
         { path: 'chat', name: 'chat', component: () => import('@/views/AIchat.vue') },
-        { path: 'sessions', name: 'sessions', component: () => import('@/views/Session.vue') },
+        // 旧链接兼容：会话记录已合并到侧边栏，不再提供独立管理页
+        { path: 'sessions', redirect: '/chat' },
         { path: 'review', name: 'review', component: () => import('@/views/Daily review.vue') },
-        { path: 'knowledge', name: 'knowledge', component: () => import('@/views/KnowledgeBase.vue') },
+        {
+          path: 'knowledge',
+          name: 'knowledge',
+          component: () => import('@/views/KnowledgeBase.vue'),
+        },
         { path: 'graph', name: 'graph', component: () => import('@/views/GraphPage.vue') },
         { path: 'profile', name: 'profile', component: () => import('@/views/Personal Info.vue') },
         { path: 'settings', name: 'settings', component: () => import('@/views/Setting.vue') },

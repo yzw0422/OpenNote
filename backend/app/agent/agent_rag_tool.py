@@ -20,6 +20,7 @@ MAX_RAG_CALLS = 2
 _DEDUP_HINT = "该检索角度已在本轮资料中覆盖。请直接基于已提供的参考资料回答；如需深入，请换一个更聚焦的新角度检索。"
 _LIMIT_HINT = f"已检索 {MAX_RAG_CALLS}次，请基于现有的资料回答，不要继续检索。"
 rag_guard_var : ContextVar[dict[str,Any]|None] = ContextVar("rag_guard_var", default=None)
+web_search_enabled_var: ContextVar[bool] = ContextVar("web_search_enabled", default=False)
 
 def reset_rag_guard()->None:
     """清空护栏（每轮请求开始/测试收尾用）"""
@@ -43,6 +44,11 @@ def init_rag_guard(rag_searched_queries:list[str]|None)->None:
             },
         }
     )
+
+
+def set_web_search_enabled(enabled:bool)->None:
+    """设置本轮请求是否允许 Agentic RAG 自动联网兜底。"""
+    web_search_enabled_var.set(bool(enabled))
 def _format_supplementary_retrieval(
         query:str,
         status:str,
@@ -123,7 +129,8 @@ async def search_rag(query:str)->str:
         result = await AgenticRagService().run(
             query=query,
             user_id=user_id,
-            thinking_callback=get_thinking_callback_from_context()
+            thinking_callback=get_thinking_callback_from_context(),
+            allow_web_search=web_search_enabled_var.get(),
         )
     except Exception as e:
         return _format_supplementary_retrieval(
@@ -169,7 +176,8 @@ async def search_rag(query:str)->str:
                         "title":evidence.title,
                         "score":evidence.score,
                         "url":evidence.url,
-                        "preview":evidence.content[:500]
+                        "preview":evidence.content[:500],
+                        "images":[image.model_dump() for image in evidence.images],
                     }for evidence in result.evidences
                 ]
             }

@@ -9,7 +9,6 @@ import type { GraphEdge, GraphNode, GraphView } from '@/types/graph'
 
 const props = defineProps<{
   view: GraphView
-  typeColors: Record<string, string>
   fitSignal?: number
   selectedId?: string | null
 }>()
@@ -255,8 +254,9 @@ function buildData(): GraphData {
               ? '#3b82f6'
               : node.node_type === 'doc'
                 ? '#8b5cf6'
-                : (node.entity_type_id && props.typeColors[node.entity_type_id]) || '#64748b',
-          opacity: isDimmed ? 0.18 : 1,
+                : colors.accent,
+          // 聚焦时只弱化标签和关系，实体颜色始终保持可见。
+          opacity: 1,
           stroke: isSelected ? colors.accent : colors.nodeStroke,
           lineWidth: isSelected ? 3 : isConnected ? 2 : 1.5,
           shadowColor: isSelected ? colors.accent : undefined,
@@ -386,7 +386,7 @@ onMounted(() => {
           lineWidth: 2.5,
         },
         inactive: {
-          opacity: 0.12,
+          opacity: 1,
         },
       },
     },

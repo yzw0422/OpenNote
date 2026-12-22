@@ -13,6 +13,14 @@ RetrievalTool = Literal[
 ]
 
 
+class EvidenceImage(BaseModel):
+    """随文本证据返回的受鉴权图片引用。"""
+
+    url: str
+    document: str
+    page: int | None = None
+
+
 class Evidence(BaseModel):
     id: str
     source: EvidenceSource
@@ -20,6 +28,7 @@ class Evidence(BaseModel):
     content: str
     score: float | None = None
     url: str | None = None
+    images: list[EvidenceImage] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 

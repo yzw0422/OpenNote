@@ -10,6 +10,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+import pymupdf
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.datastructures import Headers, UploadFile
@@ -23,6 +24,7 @@ for import_path in (str(TEST_BACKEND_ROOT), str(TEST_BACKEND_ROOT / "app")):
 from app.rag.vector_store import VectorStoreService
 from app.services import knowledge_service as knowledge_service_module
 from app.services.knowledge_service import KnowledgeService
+from app.utils import image_extractor
 
 
 def make_upload(filename: str, content: bytes, mime: str) -> UploadFile:
@@ -163,6 +165,31 @@ def test_upload_rejects_disguised_binary_and_oversized_file(upload_environment, 
     }
     assert "类型" in messages["fake.pdf"]
     assert "大小不能超过" in messages["large.txt"]
+
+
+def test_pdf_vector_graphics_are_rendered_as_page_previews(tmp_path, monkeypatch):
+    pdf_path = tmp_path / "vector-chart.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=420, height=280)
+    page.draw_rect(pymupdf.Rect(50, 50, 370, 220), color=(0.2, 0.4, 0.8), fill=(0.9, 0.95, 1))
+    page.draw_line((80, 180), (200, 80), color=(0.8, 0.2, 0.2), width=3)
+    doc.save(pdf_path)
+    doc.close()
+
+    output_dir = tmp_path / "images"
+    output_dir.mkdir()
+    monkeypatch.setattr(
+        image_extractor,
+        "get_image_storage_dir",
+        lambda _user_id, _md5: str(output_dir),
+    )
+
+    result = image_extractor.extract_images_from_pdf(
+        str(pdf_path), "test-user", "vector-md5"
+    )
+
+    assert result[0] == ["p0_page.png"]
+    assert (output_dir / "p0_page.png").stat().st_size > 0
 
 
 def test_md5_store_preserves_records_and_deletes_last_one(upload_environment):

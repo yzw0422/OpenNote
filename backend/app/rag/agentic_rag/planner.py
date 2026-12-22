@@ -134,7 +134,10 @@ class AgenticRagPlanner:
         if self.chat_model is not None:
             try:
                 prompt = self.prompt.replace("{query}",query)
-                response = await self.chat_model.ainvoke(prompt)
+                response = await self.chat_model.ainvoke(
+                    prompt,
+                    config={"tags": ["internal_rag"]},
+                )
                 content = getattr(response, "content",response)
                 if isinstance(content,str):
                     plan = RetrievalPlan.model_validate(_extract_json_object(content))

@@ -6,11 +6,14 @@ from app.rag.agentic_rag.schema import (
     AgenticRagResult,
     AnswerabilityResult,
     Evidence,
+    EvidenceImage,
     RetrievalPlan,
     RetrievalStep,
 )
 from app.rag.agentic_rag.evaluator import AnswerabilityEvaluator
+from app.rag.agentic_rag.local_retriever import LocalRetriever
 from app.rag.agentic_rag.service import AgenticRagService
+from app.graph.schemas.graph import ChunkHit
 
 
 class FakePlanner:
@@ -58,7 +61,7 @@ class CapturingChatModel:
     def __init__(self):
         self.prompt = ""
 
-    async def ainvoke(self, prompt: str):
+    async def ainvoke(self, prompt: str, **kwargs):
         self.prompt = prompt
 
         class Response:
@@ -116,3 +119,106 @@ async def test_service_calls_evaluator_method_and_returns_local_context():
     assert result.answerability is not None
     assert result.answerability.answerable is True
     assert any(event["stage"] == "answerability" for event in events)
+
+
+def test_chunk_evidence_preserves_authenticated_image_references():
+    hit = ChunkHit(
+        id="doc:abc:2",
+        kind="doc",
+        source_id="abc",
+        source_name="年度报告.pdf",
+        chunk_index=2,
+        text="图表显示收入持续增长。",
+        page=7,
+        image_paths=["p6_i0.png", "p6_i1.png"],
+    )
+
+    evidence = LocalRetriever._chunk_to_evidence(hit)
+
+    assert evidence.metadata["page"] == 7
+    assert evidence.metadata["image_paths"] == ["p6_i0.png", "p6_i1.png"]
+    assert [image.url for image in evidence.images] == [
+        "/knowledge/image/abc/p6_i0.png",
+        "/knowledge/image/abc/p6_i1.png",
+    ]
+    assert all(image.document == "年度报告.pdf" for image in evidence.images)
+    assert all(image.page == 7 for image in evidence.images)
+
+
+@pytest.mark.asyncio
+async def test_retrieval_event_exposes_images_for_chat_rendering():
+    class ImageRetriever:
+        async def search(self, user_id: str, steps: list[RetrievalStep]) -> list[Evidence]:
+            return [
+                Evidence(
+                    id="doc:abc:2",
+                    source="knowledge_base",
+                    title="年度报告.pdf",
+                    content="图表显示收入持续增长。",
+                    images=[
+                        EvidenceImage(
+                            url="/knowledge/image/abc/p6_i0.png",
+                            document="年度报告.pdf",
+                            page=7,
+                        )
+                    ],
+                )
+            ]
+
+    service = AgenticRagService(
+        planner=FakePlanner(),
+        local_retriever=ImageRetriever(),
+        evaluator=FakeEvaluator(),
+        web_search_client=FakeWebSearch(),
+    )
+    events = []
+
+    await service.run("收入趋势如何？", "user-1", thinking_callback=events.append)
+
+    retrieval_event = next(
+        event
+        for event in events
+        if event["stage"] == "local_retriever" and event["details"].get("status") == "evidence"
+    )
+    assert retrieval_event["details"]["results"][0]["images"] == [
+        {
+            "url": "/knowledge/image/abc/p6_i0.png",
+            "document": "年度报告.pdf",
+            "page": 7,
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_agentic_rag_web_fallback_requires_explicit_authorization():
+    class UnanswerableEvaluator:
+        async def evaluate(self, query, evidences):
+            return AnswerabilityResult(
+                answerable=False,
+                confidence=0.1,
+                reason="local evidence is insufficient",
+                web_queries=[query],
+            )
+
+    class CountingWebSearch:
+        def __init__(self):
+            self.calls = 0
+
+        async def search(self, query, max_results=5):
+            self.calls += 1
+            return []
+
+    web = CountingWebSearch()
+    service = AgenticRagService(
+        planner=FakePlanner(),
+        local_retriever=FakeRetriever(),
+        evaluator=UnanswerableEvaluator(),
+        web_search_client=web,
+    )
+
+    result = await service.run("query", "user-1", allow_web_search=False)
+    assert web.calls == 0
+    assert result.used_web is False
+
+    result = await service.run("query", "user-1", allow_web_search=True)
+    assert web.calls == 1

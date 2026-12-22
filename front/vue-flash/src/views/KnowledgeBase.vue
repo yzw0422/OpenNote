@@ -119,8 +119,8 @@ function showToast(message: string, type: 'success' | 'error' = 'error') {
 onUnmounted(() => clearTimeout(toastTimer))
 
 /** 拉取知识库文档列表 */
-async function loadDocs() {
-  loading.value = true
+async function loadDocs(silent = false) {
+  if (!silent) loading.value = true
   try {
     const data = await knowledgeApi.list()
     docs.value = data.documents
@@ -128,11 +128,34 @@ async function loadDocs() {
   } catch {
     showToast(t('knowledge.loadFailed'))
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
 onMounted(loadDocs)
+
+/** 上传完成后短暂重试列表：兼容 Neo4j 写入与图谱注册的短暂可见性延迟。 */
+async function refreshDocsAfterUpload() {
+  const expectedNames = new Set(
+    uploadFiles.value.filter((item) => item.status === 'success').map((item) => item.file.name),
+  )
+  if (!expectedNames.size) {
+    await loadDocs(true)
+    return
+  }
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await loadDocs(true)
+    const ready = [...expectedNames].every((name) => {
+      const doc = docs.value.find((item) => item.filename === name)
+      return doc && doc.chunk_count > 0
+    })
+    if (ready) return
+    if (attempt < 4) {
+      await new Promise((resolve) => setTimeout(resolve, 600))
+    }
+  }
+}
 
 /** 打开系统文件选择框 */
 function openPicker() {
@@ -170,7 +193,7 @@ function handleProgress(msg: KnowledgeSSEMessage) {
         item.error = item.error || t('knowledge.uploadFailed')
       }
     })
-    void loadDocs()
+    void refreshDocsAfterUpload()
     return
   }
   if (msg.event_type === 'start') {
@@ -409,10 +432,7 @@ function docMeta(doc: KnowledgeDocument) {
       <div class="upload-overview">
         <div class="upload-overview-head">
           <span class="upload-overview-title">{{ t('knowledge.uploadProgress') }}</span>
-          <span
-            class="upload-overview-stat"
-            :class="{ failed: uploadFinished && failedCount }"
-          >
+          <span class="upload-overview-stat" :class="{ failed: uploadFinished && failedCount }">
             {{ uploadOverallProgress }}% · {{ uploadSummary }}
           </span>
         </div>
@@ -421,12 +441,7 @@ function docMeta(doc: KnowledgeDocument) {
         </div>
       </div>
       <div class="upload-toolbar">
-        <button
-          v-if="hasActiveUpload"
-          type="button"
-          class="upload-action"
-          @click="cancelUpload"
-        >
+        <button v-if="hasActiveUpload" type="button" class="upload-action" @click="cancelUpload">
           {{ t('knowledge.cancelUpload') }}
         </button>
         <template v-else>
@@ -606,11 +621,7 @@ function docMeta(doc: KnowledgeDocument) {
     <KnowledgeDetailDrawer :filename="detailFilename" @close="detailFilename = null" />
 
     <!-- MD5 去重记录管理 -->
-    <KnowledgeMd5Dialog
-      v-model:open="showMd5"
-      @changed="onMd5Changed"
-      @notify="showToast"
-    />
+    <KnowledgeMd5Dialog v-model:open="showMd5" @changed="onMd5Changed" @notify="showToast" />
 
     <!-- 轻提示 -->
     <ToastMessage :message="toast.message" :type="toast.type" />
