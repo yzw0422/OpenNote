@@ -33,7 +33,6 @@ export default {
   login: {
     title: '登录',
     submit: '登录',
-    testAccount: '使用测试账号',
     noAccount: '没有账号？',
     register: '注册',
     showPassword: '显示密码',
@@ -120,6 +119,7 @@ export default {
     page: '第',
     loading: '加载中…',
     parsing: '解析中…',
+    parseFailed: '解析失败',
     chunkCount: '{n} 个分块',
     uploadProgress: '上传进度',
     uploadProcessed: '已处理 {done}/{total}',

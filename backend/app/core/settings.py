@@ -59,7 +59,7 @@ class Settings(BaseSettings):
 
     # MySQL
     MYSQL_USER: str = "root"
-    MYSQL_PASSWORD: str = "REDACTED_DATABASE_PASSWORD"
+    MYSQL_PASSWORD: str = ""
     MYSQL_HOST: str = "localhost"
     MYSQL_PORT: int = 3306
     MYSQL_DATABASE: str = "chat_history"
@@ -72,7 +72,7 @@ class Settings(BaseSettings):
     # Neo4j 知识图谱数据库（neo4j_uri 为空时图谱功能降级：API 返回 503）
     NEO4J_URI: str = "bolt://localhost:7687"
     NEO4J_USER: str = "neo4j"
-    NEO4J_PASSWORD: str = "REDACTED_TEST_PASSWORD"
+    NEO4J_PASSWORD: str = ""
 
     # 云端重排序（rerank API）
     RERANKER_API_BASE_URL: str = ""

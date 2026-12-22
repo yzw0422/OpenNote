@@ -3,12 +3,14 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { knowledgeApi } from '@/api/knowledge'
+import { useGraphEvents } from '@/composables/useGraphEvents'
 import { uploadKnowledgeFiles } from '@/utils/knowledgeUpload'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import KnowledgeDetailDrawer from '@/components/KnowledgeDetailDrawer.vue'
 import KnowledgeMd5Dialog from '@/components/KnowledgeMd5Dialog.vue'
 import ToastMessage from '@/components/ToastMessage.vue'
 import type { KnowledgeDocument, KnowledgeSSEMessage } from '@/types'
+import type { GraphSSEEvent } from '@/types/graph'
 
 const { t } = useI18n()
 
@@ -50,6 +52,8 @@ const page = ref(1)
 /** 顶部轻提示 */
 const toast = ref<{ message: string; type: 'success' | 'error' }>({ message: '', type: 'error' })
 let toastTimer: ReturnType<typeof setTimeout> | undefined
+let docRefreshTimer: ReturnType<typeof setTimeout> | undefined
+let docsRequestSeq = 0
 
 let uploadController: AbortController | null = null
 const uploadFinished = ref(false)
@@ -116,23 +120,66 @@ function showToast(message: string, type: 'success' | 'error' = 'error') {
   }, 3000)
 }
 
-onUnmounted(() => clearTimeout(toastTimer))
+onUnmounted(() => {
+  clearTimeout(toastTimer)
+  clearTimeout(docRefreshTimer)
+  document.removeEventListener('visibilitychange', refreshWhenPageActive)
+  window.removeEventListener('focus', refreshWhenPageActive)
+})
+
+function isDocumentProcessing(doc: KnowledgeDocument) {
+  // 分片已经可读时立即视为完成，避免短暂的任务状态延迟覆盖真实结果。
+  if (doc.chunk_count > 0) return false
+  return doc.status === 'pending' || doc.status === 'processing'
+}
+
+/** 仅为仍在后台解析的文档安排刷新；无处理中任务时彻底停止轮询。 */
+function scheduleDocumentRefresh(delay = 2000, force = false) {
+  clearTimeout(docRefreshTimer)
+  docRefreshTimer = undefined
+  if (!force && !docs.value.some(isDocumentProcessing)) return
+  docRefreshTimer = setTimeout(() => {
+    docRefreshTimer = undefined
+    void loadDocs(true)
+  }, delay)
+}
+
+function onGraphEvent(event: GraphSSEEvent) {
+  if (event.source_type !== 'doc') return
+  // 图谱事件先于任务最终状态落库时，短暂延迟可避免读到旧状态。
+  scheduleDocumentRefresh(500, true)
+}
+
+useGraphEvents(onGraphEvent)
+
+function refreshWhenPageActive() {
+  if (document.visibilityState === 'visible') void loadDocs(true)
+}
 
 /** 拉取知识库文档列表 */
 async function loadDocs(silent = false) {
+  const requestSeq = ++docsRequestSeq
   if (!silent) loading.value = true
   try {
     const data = await knowledgeApi.list()
+    if (requestSeq !== docsRequestSeq) return
     docs.value = data.documents
-    page.value = 1
+    if (!silent) page.value = 1
+    scheduleDocumentRefresh()
   } catch {
-    showToast(t('knowledge.loadFailed'))
+    if (requestSeq !== docsRequestSeq) return
+    if (!silent) showToast(t('knowledge.loadFailed'))
+    scheduleDocumentRefresh(3000)
   } finally {
-    if (!silent) loading.value = false
+    if (!silent && requestSeq === docsRequestSeq) loading.value = false
   }
 }
 
 onMounted(loadDocs)
+onMounted(() => {
+  document.addEventListener('visibilitychange', refreshWhenPageActive)
+  window.addEventListener('focus', refreshWhenPageActive)
+})
 
 /** 上传完成后短暂重试列表：兼容 Neo4j 写入与图谱注册的短暂可见性延迟。 */
 async function refreshDocsAfterUpload() {
@@ -360,7 +407,10 @@ function formatDate(value: string | null) {
 
 /** 文档列表的副标题：分块数 + 创建时间，创建时间缺失时不显示分隔符 */
 function docMeta(doc: KnowledgeDocument) {
-  if (doc.chunk_count <= 0) return t('knowledge.parsing')
+  if (doc.chunk_count <= 0) {
+    if (doc.status === 'failed') return t('knowledge.parseFailed')
+    if (doc.status !== 'completed') return t('knowledge.parsing')
+  }
   const chunkText = t('knowledge.chunkCount', { n: doc.chunk_count })
   const timeText = formatDate(doc.created_at)
   return timeText ? `${chunkText} · ${timeText}` : chunkText
@@ -556,7 +606,11 @@ function docMeta(doc: KnowledgeDocument) {
           </svg>
           <div class="doc-info">
             <span class="doc-name">{{ doc.filename }}</span>
-            <span class="doc-meta">
+            <span
+              class="doc-meta"
+              :class="{ failed: doc.status === 'failed' }"
+              :title="doc.status === 'failed' ? (doc.error_message ?? '') : undefined"
+            >
               {{ docMeta(doc) }}
             </span>
           </div>
@@ -1060,6 +1114,10 @@ function docMeta(doc: KnowledgeDocument) {
           font-size: 12px;
           line-height: 16px;
           color: var(--text-muted);
+
+          &.failed {
+            color: var(--danger);
+          }
         }
       }
 

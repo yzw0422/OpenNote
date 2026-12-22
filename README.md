@@ -65,10 +65,37 @@ flowchart LR
 
 - Python 3.12 或更高版本，并安装 [uv](https://docs.astral.sh/uv/)
 - Node.js 22.18+（或 24.12+）及 npm
-- Docker Compose（用于启动 MySQL、Redis、Neo4j）
+- Docker Desktop 或 Docker Engine + Compose（用于一键部署全套服务）
 - OpenAI 兼容的聊天模型服务；建议同时配置嵌入模型以启用语义检索
 
-### 1. 启动基础设施
+### Docker 一键部署
+
+首次部署时复制配置模板，并在两个 `.env` 文件中填写模型密钥和数据库强密码：
+
+```powershell
+Copy-Item .env.example .env
+Copy-Item backend/.env.example backend/.env
+```
+
+两个 `.env` 都已被 Git 忽略，禁止提交到版本库。配置完成后在仓库根目录执行：
+
+```powershell
+.\start.ps1
+```
+
+脚本会构建并启动前端、后端、MySQL、Redis 和 Neo4j，所有资源统一归属于 `opennote` Compose 项目。也可以直接执行：
+
+```powershell
+docker compose up -d --build
+```
+
+启动完成后访问 `http://localhost:3000`，后端 API 文档位于 `http://localhost:8000/docs`。停止服务使用 `docker compose down`；数据保存在 Docker 命名卷中，普通的 `down` 不会删除数据。
+
+### 本地开发
+
+不使用 Docker 运行应用时，可以按以下步骤启动基础设施并分别运行前后端。
+
+#### 1. 启动基础设施
 
 在仓库根目录执行：
 
@@ -76,9 +103,9 @@ flowchart LR
 docker compose up -d mysql redis neo4j
 ```
 
-首次运行会创建持久化数据卷。Compose 中的数据库凭据仅适用于本地开发；请通过环境变量或本地配置修改凭据，并让后端连接配置与之保持一致。
+首次运行会创建持久化数据卷。数据库密码从项目根目录的 `.env` 读取，所有示例值和占位符在使用前都应替换为随机强密码。
 
-### 2. 配置后端
+#### 2. 配置后端
 
 在 `backend/.env` 中设置模型服务和基础设施连接信息。至少配置聊天模型 API 凭据，以及与本地 MySQL、Redis、Neo4j 相匹配的地址和凭据。常用变量如下：
 
@@ -120,7 +147,7 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 启动后端时会初始化 MySQL 表、Redis 连接及后台资源。交互式 API 文档位于 `http://localhost:8000/docs`；健康检查为 `http://localhost:8000/health/live` 和 `http://localhost:8000/health/ready`。
 
-### 3. 启动前端
+#### 3. 启动前端
 
 在另一个终端执行：
 
@@ -145,8 +172,6 @@ npm run build
 cd backend
 uv run pytest
 ```
-
-> 仓库中的 Compose 文件也定义了应用服务，但当前前端构建上下文 `front/` 没有 Dockerfile。上面的本地开发方式分别启动前端和后端；不要将 `docker compose up --build` 视为已验证的全栈启动命令。
 
 ## 项目结构
 
@@ -181,8 +206,10 @@ uv run pytest
 ## 开发与安全提示
 
 - 请勿提交 `.env`、真实 API 密钥、生产数据库凭据或用户上传文件。
-- Compose 默认凭据仅供本地快速试用，部署到共享或公网环境前应替换为强密码，并配置安全的 `SECRET_KEY`。
+- 从 [`.env.example`](./.env.example) 和 [`backend/.env.example`](./backend/.env.example) 创建本地配置，不要直接修改模板填入真实密钥。
 - 上线前还应根据实际环境收紧 CORS、网络访问、限流和文件存储策略。
+- 安全问题请按照 [SECURITY.md](./SECURITY.md) 私下报告，不要先创建公开 Issue。
+- 参与开发前请阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 
 ## 许可证
 
