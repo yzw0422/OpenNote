@@ -25,7 +25,7 @@
     "@tiptap/pm": "^2.27.2",
     "@tiptap/starter-kit": "^2.27.2",
     "@tiptap/vue-3": "^2.27.2",
-    "axios": "^1.20.0",
+    "axios": "^1.21.0",
     "d3-force": "^3.0.0",
     "dompurify": "^3.4.17",
     "lowlight": "^3.3.0",
