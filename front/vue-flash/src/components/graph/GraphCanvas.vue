@@ -221,8 +221,6 @@ function buildData(): GraphData {
   const selectedId = props.selectedId ?? null
   const focusedIds = selectedId ? new Set([selectedId, ...(neighbors.get(selectedId) ?? [])]) : null
   const layoutPositions = computeClusterLayout()
-  // 未选中时展示少量关系名称；选中实体后优先展示它的所有一跳关系。
-  let relationLabelBudget = selectedId ? 20 : 10
 
   return {
     nodes: props.view.nodes.map((node) => {
@@ -286,7 +284,7 @@ function buildData(): GraphData {
     }),
     edges: props.view.edges
       .filter((edge) => validIds.has(edge.source) && validIds.has(edge.target))
-      .map((edge) => {
+      .map((edge, edgeIndex) => {
         const kind = edgeKind(edge)
         const isAdjacent = Boolean(
           selectedId && (edge.source === selectedId || edge.target === selectedId),
@@ -294,11 +292,7 @@ function buildData(): GraphData {
         const isDimmed = Boolean(focusedIds && !isAdjacent)
         const showRelationLabel =
           kind === 'relation' &&
-          Boolean(edge.relation_type) &&
-          (selectedId ? isAdjacent : true) &&
-          relationLabelBudget > 0
-
-        if (showRelationLabel) relationLabelBudget -= 1
+          Boolean(edge.relation_type)
 
         return {
           id: edge.id,
@@ -339,7 +333,9 @@ function buildData(): GraphData {
             labelFontWeight: 500,
             labelPlacement: 'center',
             labelAutoRotate: false,
-            labelOffsetY: -7,
+            // 交替放在线的两侧，尽量降低标签之间的重叠。
+            labelOffsetY: edgeIndex % 2 === 0 ? -7 : 7,
+            labelOpacity: isDimmed ? 0.45 : isAdjacent || !selectedId ? 1 : 0.7,
             labelBackground: true,
             labelBackgroundFill: colors.card,
             labelBackgroundOpacity: 0.9,
@@ -433,7 +429,6 @@ onMounted(() => {
         state: 'active',
         inactiveState: 'inactive',
       },
-      'auto-adapt-label',
     ],
   })
 
