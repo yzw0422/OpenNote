@@ -324,8 +324,16 @@ function buildData(): GraphData {
             lineDash: kind === 'mention' ? [4, 5] : kind === 'wiki' ? [2, 4] : undefined,
             // 实体关系表达方向，始终显示箭头；提及和双链边保持无箭头。
             endArrow: kind === 'relation',
-            endArrowSize: isAdjacent ? 9 : 7,
-            labelText: showRelationLabel ? compactLabel(edge.relation_type ?? '', 16) : undefined,
+            // G6 默认 vee 在深色背景和细线上很难辨认，改用实心三角并远离节点边缘。
+            endArrowType: 'triangle',
+            endArrowSize: isAdjacent ? [12, 12] : [10, 10],
+            endArrowOffset: isAdjacent ? 10 : 8,
+            endArrowLineWidth: 1.5,
+            endArrowFill: colors.edge,
+            endArrowStroke: colors.edge,
+            labelText: showRelationLabel
+              ? `${compactLabel(edge.relation_type ?? '', 16)} →`
+              : undefined,
             labelFill: colors.labelStrong,
             labelFontSize: 10,
             labelFontWeight: 500,
