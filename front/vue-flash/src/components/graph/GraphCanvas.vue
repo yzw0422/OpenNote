@@ -27,6 +27,7 @@ let disposed = false
 let drawSeq = 0
 let currentNodeIds = new Set<string>()
 let currentEdgeIds = new Set<string>()
+let renderedSelectedId: string | null = null
 let layoutCacheKey = ''
 let layoutCache = new Map<string, [number, number]>()
 
@@ -36,7 +37,7 @@ function palette() {
     label: style.getPropertyValue('--text-secondary').trim() || '#64748b',
     labelStrong: style.getPropertyValue('--text-primary').trim() || '#111827',
     nodeStroke: style.getPropertyValue('--bg-card').trim() || '#ffffff',
-    edge: style.getPropertyValue('--text-muted').trim() || '#94a3b8',
+    edge: style.getPropertyValue('--text-secondary').trim() || '#94a3b8',
     accent: style.getPropertyValue('--accent-bright').trim() || '#409eff',
     card: style.getPropertyValue('--bg-card').trim() || '#ffffff',
     mention: '#4f9cf9',
@@ -220,7 +221,8 @@ function buildData(): GraphData {
   const selectedId = props.selectedId ?? null
   const focusedIds = selectedId ? new Set([selectedId, ...(neighbors.get(selectedId) ?? [])]) : null
   const layoutPositions = computeClusterLayout()
-  let relationLabelBudget = 10
+  // 未选中时展示少量关系名称；选中实体后优先展示它的所有一跳关系。
+  let relationLabelBudget = selectedId ? 20 : 10
 
   return {
     nodes: props.view.nodes.map((node) => {
@@ -291,9 +293,9 @@ function buildData(): GraphData {
         )
         const isDimmed = Boolean(focusedIds && !isAdjacent)
         const showRelationLabel =
-          isAdjacent &&
           kind === 'relation' &&
           Boolean(edge.relation_type) &&
+          (selectedId ? isAdjacent : true) &&
           relationLabelBudget > 0
 
         if (showRelationLabel) relationLabelBudget -= 1
@@ -309,7 +311,7 @@ function buildData(): GraphData {
           style: {
             stroke:
               kind === 'mention' ? colors.mention : kind === 'wiki' ? colors.wiki : colors.edge,
-            lineWidth: isAdjacent ? 2.4 : kind === 'mention' ? 1.1 : 1.4,
+            lineWidth: isAdjacent ? 2.6 : kind === 'mention' ? 1.1 : 1.7,
             opacity: isDimmed
               ? 0.035
               : isAdjacent
@@ -320,11 +322,16 @@ function buildData(): GraphData {
                     ? 0.4
                     : 0.46,
             lineDash: kind === 'mention' ? [4, 5] : kind === 'wiki' ? [2, 4] : undefined,
-            endArrow: isAdjacent,
+            // 实体关系表达方向，始终显示箭头；提及和双链边保持无箭头。
+            endArrow: kind === 'relation',
+            endArrowSize: isAdjacent ? 9 : 7,
             labelText: showRelationLabel ? compactLabel(edge.relation_type ?? '', 16) : undefined,
             labelFill: colors.labelStrong,
             labelFontSize: 10,
             labelFontWeight: 500,
+            labelPlacement: 'center',
+            labelAutoRotate: false,
+            labelOffsetY: -7,
             labelBackground: true,
             labelBackgroundFill: colors.card,
             labelBackgroundOpacity: 0.9,
@@ -352,11 +359,14 @@ async function drawGraph(fit = false) {
   const nextNodeIds = new Set(props.view.nodes.map((node) => node.id))
   const nextEdgeIds = new Set(props.view.edges.map((edge) => edge.id))
   const sameStructure =
-    graph.rendered && sameSet(currentNodeIds, nextNodeIds) && sameSet(currentEdgeIds, nextEdgeIds)
+    graph.rendered &&
+    renderedSelectedId === (props.selectedId ?? null) &&
+    sameSet(currentNodeIds, nextNodeIds) &&
+    sameSet(currentEdgeIds, nextEdgeIds)
 
   if (sameStructure) {
-    graph.updateNodeData((data.nodes ?? []).map((node) => ({ id: node.id, style: node.style })))
-    graph.updateEdgeData((data.edges ?? []).map((edge) => ({ id: edge.id, style: edge.style })))
+    graph.updateNodeData(data.nodes ?? [])
+    graph.updateEdgeData(data.edges ?? [])
     await graph.draw()
   } else {
     graph.setData(data)
@@ -369,6 +379,7 @@ async function drawGraph(fit = false) {
   if (seq !== drawSeq) return
   currentNodeIds = nextNodeIds
   currentEdgeIds = nextEdgeIds
+  renderedSelectedId = props.selectedId ?? null
 }
 
 onMounted(() => {
@@ -452,9 +463,9 @@ watch(
 
 watch(
   () => props.selectedId,
-  (id) => {
-    void drawGraph(false)
-    if (id) void graph?.focusElement(id, { duration: 300 })
+  async (id) => {
+    await drawGraph(false)
+    if (id) await graph?.focusElement(id, { duration: 300 })
   },
 )
 
