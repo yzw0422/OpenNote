@@ -145,7 +145,7 @@ python-magic==0.4.27
     # via rag-nodebook
 python-magic-bin==0.4.14 ; sys_platform == 'win32'
     # via rag-nodebook
-python-multipart==0.0.22
+python-multipart==0.0.31
     # via rag-nodebook
 pytz==2026.3.post1
     # via neo4j

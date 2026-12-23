@@ -24,7 +24,7 @@ dependencies = [
     "pypdf==6.9.2",
     "python-magic==0.4.27",
     "python-magic-bin==0.4.14; platform_system == 'Windows'",
-    "python-multipart==0.0.22",
+    "python-multipart==0.0.31",
     "redis==7.3.0",
     "sqlalchemy==2.0.48",
     "starlette==0.50.0",
