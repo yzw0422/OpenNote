@@ -14,7 +14,7 @@ dependencies = [
     "langchain-openai==1.1.14",
     "langchain-text-splitters==1.1.1",
     "langgraph==1.1.6",
-    "langgraph-checkpoint==4.1.0",
+    "langgraph-checkpoint==4.1.1",
     "neo4j==6.3.0",
     "passlib==1.7.4",
     "pillow==11.1.0",
