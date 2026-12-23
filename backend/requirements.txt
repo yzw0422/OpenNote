@@ -78,7 +78,7 @@ langchain-core==1.2.31
     #   rag-nodebook
 langchain-openai==1.1.14
     # via rag-nodebook
-langchain-text-splitters==1.1.1
+langchain-text-splitters==1.1.2
     # via rag-nodebook
 langgraph==1.1.6
     # via
