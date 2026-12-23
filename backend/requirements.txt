@@ -129,7 +129,7 @@ pydantic==2.13.5
     #   rag-nodebook
 pydantic-core==2.46.5
     # via pydantic
-pydantic-settings==2.13.1
+pydantic-settings==2.14.2
     # via rag-nodebook
 pymupdf==1.25.0
     # via rag-nodebook

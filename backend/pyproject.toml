@@ -18,7 +18,7 @@ dependencies = [
     "neo4j==6.3.0",
     "passlib==1.7.4",
     "pillow==11.1.0",
-    "pydantic-settings==2.13.1",
+    "pydantic-settings==2.14.2",
     "pydantic[email]>=2.13.5",
     "pymupdf==1.25.0",
     "pypdf==6.9.2",
