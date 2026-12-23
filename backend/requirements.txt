@@ -155,7 +155,7 @@ redis==7.3.0
     # via rag-nodebook
 regex==2026.9.3
     # via tiktoken
-requests==2.32.5
+requests==2.33.0
     # via
     #   langsmith
     #   requests-toolbelt
