@@ -1,48 +1,25 @@
-# vue-flash
+# OpenNote 前端
 
-This template should help get you started developing with Vue 3 in Vite.
+OpenNote 前端使用 Vue 3、TypeScript、Vite、Pinia 和 Vue Router。
 
-## Recommended IDE Setup
+## 本地开发
 
-[VS Code](https://code.visualstudio.com/) + [Vue (Official)](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
+先在仓库根目录启动后端，再执行：
 
-## Recommended Browser Setup
-
-- Chromium-based browsers (Chrome, Edge, Brave, etc.):
-  - [Vue.js devtools](https://chromewebstore.google.com/detail/vuejs-devtools/nhdogjmejiglipccpnnnanhbledajbpd)
-  - [Turn on Custom Object Formatter in Chrome DevTools](http://bit.ly/object-formatters)
-- Firefox:
-  - [Vue.js devtools](https://addons.mozilla.org/en-US/firefox/addon/vue-js-devtools/)
-  - [Turn on Custom Object Formatter in Firefox DevTools](https://fxdx.dev/firefox-devtools-custom-object-formatters/)
-
-## Type Support for `.vue` Imports in TS
-
-TypeScript cannot handle type information for `.vue` imports by default, so we replace the `tsc` CLI with `vue-tsc` for type checking. In editors, we need [Volar](https://marketplace.visualstudio.com/items?itemName=Vue.volar) to make the TypeScript language service aware of `.vue` types.
-
-## Customize configuration
-
-See [Vite Configuration Reference](https://vite.dev/config/).
-
-## Project Setup
-
-```sh
-npm install
-```
-
-### Compile and Hot-Reload for Development
-
-```sh
+```bash
+cd front/vue-flash
+npm ci
 npm run dev
 ```
 
-### Type-Check, Compile and Minify for Production
+默认开发地址为 `http://localhost:5173`，API 请求会代理到 `http://localhost:8000`。需要连接其他后端时，可设置 `VITE_PROXY_TARGET`。
 
-```sh
+## 质量检查
+
+```bash
+npm run type-check
 npm run build
-```
-
-### Lint with [ESLint](https://eslint.org/)
-
-```sh
 npm run lint
 ```
+
+生产构建输出到 `dist/`。完整的 Docker 部署方式请查看仓库根目录的 README。

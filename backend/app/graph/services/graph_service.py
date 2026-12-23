@@ -441,7 +441,7 @@ async def _enqueue_build_task(
             row.error_message = None
             row.force = force
             if content_changed:
-                row.attempt =0
+                row.attempts = 0
         await db.commit()
     return True
 async def maybe_schedule_extraction(

@@ -59,7 +59,9 @@ function normalizeDetail(raw: RawKnowledgeDocumentDetail): KnowledgeDocumentDeta
 export const knowledgeApi = {
   list: (): Promise<KnowledgeListData> => {
     if (MOCK_KNOWLEDGE_ENABLED) return Promise.resolve(mockKnowledgeList())
-    return request.get<KnowledgeListData>(endpoints.knowledgeList)
+    return request.get<KnowledgeListData>(endpoints.knowledgeList, {
+      headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+    })
   },
 
   detail: async (filename: string): Promise<KnowledgeDocumentDetail | null> => {

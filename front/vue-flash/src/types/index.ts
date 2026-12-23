@@ -19,9 +19,10 @@ export interface KnowledgeDocument {
   filename: string
   file_size: number
   file_type: string
-  status: string
+  status: 'pending' | 'processing' | 'completed' | 'failed'
   chunk_count: number
   created_at: string | null
+  error_message?: string | null
 }
 
 /** 知识库文档分块 */

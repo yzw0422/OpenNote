@@ -10,7 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import backend.app.router.user as user_router
+import app.router.user as user_router
 
 
 app = FastAPI()

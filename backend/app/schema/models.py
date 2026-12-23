@@ -60,6 +60,8 @@ class KnowledgeDocument(BaseModel):
     chunk_count:int
     preview:str
     created_at:str | None = None
+    status: str = "pending"
+    error_message: str | None = None
 
 class KnowledgeListResponse(BaseModel):
     """知识库文档列表响应模型"""

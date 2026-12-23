@@ -176,7 +176,7 @@ function toDocument(detail: KnowledgeDocumentDetail): KnowledgeDocument {
     filename: detail.filename,
     file_size: 0,
     file_type: detail.filename.split('.').pop() ?? 'txt',
-    status: detail.chunk_count > 0 ? 'completed' : 'parsing',
+    status: detail.chunk_count > 0 ? 'completed' : 'pending',
     chunk_count: detail.chunk_count,
     created_at: detail.created_at ?? new Date().toISOString(),
   }

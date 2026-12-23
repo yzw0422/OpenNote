@@ -22,13 +22,6 @@ const router = useRouter()
 const route = useRoute()
 const { t } = useI18n()
 
-/* ============ 登录相关操作 ============ */
-/** 点击“使用测试账号”：填入演示用账号密码，便于快速体验 */
-function useTestAccount() {
-  username.value = 'REDACTED_TEST_ACCOUNT'
-  password.value = 'REDACTED_TEST_PASSWORD'
-}
-
 /** 点击“注册”：跳转到注册页面 */
 function handleRegister() {
   router.push('/register')
@@ -111,8 +104,6 @@ async function handleLogin() {
                 </div>
                 <button type="submit" class="login-btn" :disabled="loading">{{ loading ? t('login.loggingIn') : t('login.submit') }}</button>
             </form>
-            <!-- 快速填入测试账号 -->
-            <button type="button" class="test-btn" @click="useTestAccount">{{ t('login.testAccount') }}</button>
             <!-- 未注册用户跳转注册入口 -->
             <p class="footer">{{ t('login.noAccount') }}<a href="#" @click.prevent="handleRegister">{{ t('login.register') }}</a></p>
         </div>
@@ -252,24 +243,6 @@ async function handleLogin() {
                 opacity: 0.6;
                 cursor: not-allowed;
             }
-        }
-    }
-    /* 次级的“使用测试账号”按钮 */
-    .test-btn {
-        width: 100%;
-        height: 40px;
-        margin-top: 16px;
-        background-color: var(--bg-card);
-        border: 0.666667px solid var(--border-color);
-        border-radius: 8px;
-        color: var(--text-secondary);
-        font-family: 'Noto Sans SC';
-        font-size: 14px;
-        line-height: 20px;
-        cursor: pointer;
-        &:hover {
-            background-color: var(--bg-hover);
-            color: var(--text-primary);
         }
     }
     /* 底部提示文案及注册链接 */

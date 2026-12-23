@@ -1,0 +1,36 @@
+name: 缺陷报告
+description: 报告可复现的功能或界面问题（安全问题请私下报告）
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 请勿在 Issue 中粘贴 API Key、密码、令牌、真实上传文件或用户数据。安全漏洞请通过 Security → Report a vulnerability 私下报告。
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题描述
+      description: 简要说明发生了什么以及期望结果。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 启动方式（Docker / 本地开发）
+        2. 操作步骤
+        3. 实际结果
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      placeholder: 操作系统、浏览器、Docker 或 Node/Python 版本
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志或截图
+      description: 请先删除密钥、令牌、数据库地址、用户数据和个人信息。

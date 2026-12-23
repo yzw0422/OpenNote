@@ -33,7 +33,6 @@ export default {
   login: {
     title: 'Sign In',
     submit: 'Sign In',
-    testAccount: 'Use test account',
     noAccount: "Don't have an account?",
     register: 'Sign Up',
     showPassword: 'Show password',
@@ -120,6 +119,7 @@ export default {
     page: 'Page',
     loading: 'Loading…',
     parsing: 'Parsing…',
+    parseFailed: 'Parsing failed',
     chunkCount: '{n} chunks',
     uploadProgress: 'Upload progress',
     uploadProcessed: '{done}/{total} processed',

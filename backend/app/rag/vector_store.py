@@ -19,6 +19,25 @@ from app.rag.document_handler import DocumentProcessor
 
 from app.rag.md5_manager import MD5Store
 
+
+def _document_processing_status(
+        chunk_count: int,
+        task_status: str | None,
+        task_error: str | None,
+) -> tuple[str, str | None]:
+    """把后台抽取任务状态转换成知识库文档的稳定状态。"""
+    if chunk_count > 0:
+        return "completed", None
+    if task_status == "failed":
+        return "failed", task_error or "文档解析失败"
+    if task_status == "completed":
+        # 任务已结束却没有可检索分块，不能继续显示为“解析中”。
+        return "failed", task_error or "文档解析任务已结束，但未生成可检索分块"
+    if task_status == "running":
+        return "processing", None
+    return "pending", None
+
+
 class VectorStoreService:
     """知识库文档服务（单例，线程安全初始化）"""
     _instance = None
@@ -70,15 +89,33 @@ class VectorStoreService:
         try:
             from sqlalchemy import select
             from app.db.db_config import AsyncSessionLocal
-            from app.models.graph import GraphDoc
+            from app.models.graph import GraphBuildTask, GraphDoc
 
             async  with AsyncSessionLocal() as db:
                 stmt = select(GraphDoc.id,GraphDoc.filename,GraphDoc.created_at)
                 if user_id:
                     stmt = stmt.where(GraphDoc.user_id == user_id)
                 rows = (await db.execute(stmt.order_by(GraphDoc.created_at))).all()
+                task_stmt = select(
+                    GraphBuildTask.source_id,
+                    GraphBuildTask.status,
+                    GraphBuildTask.error_message,
+                ).where(GraphBuildTask.source_type == "doc")
+                if user_id:
+                    task_stmt = task_stmt.where(GraphBuildTask.user_id == user_id)
+                task_rows = (await db.execute(task_stmt)).all()
+            tasks = {
+                source_id: {"status": status, "error": error}
+                for source_id, status, error in task_rows
+            }
             for rid,filename,created_at in rows:
-                registered[rid] = {"filename":filename,"created_at":created_at}
+                task = tasks.get(rid, {})
+                registered[rid] = {
+                    "filename":filename,
+                    "created_at":created_at,
+                    "task_status":task.get("status"),
+                    "task_error":task.get("error"),
+                }
         except Exception as e:
             logger.error(f"知识库读取注册行失败：{e}")
 
@@ -99,7 +136,16 @@ class VectorStoreService:
 
         preview_length = 100
 
-        def _entry(doc_id:str,filename:str,user,chunk_count:int,preview:str,created_at)->dict:
+        def _entry(
+                doc_id:str,
+                filename:str,
+                user,
+                chunk_count:int,
+                preview:str,
+                created_at,
+                status:str,
+                error_message:str|None,
+        )->dict:
             if hasattr(created_at, "isoformat"):
                 created_at = created_at.isoformat()
             return {
@@ -110,6 +156,8 @@ class VectorStoreService:
                 "chunk_count":chunk_count,
                 "preview":(preview or "")[:preview_length]+("..." if len(preview or "") > preview_length else ""),
                 "created_at":created_at,
+                "status":status,
+                "error_message":error_message,
             }
         docs_info:list[dict]=[]
         seen_ids:set[str]=set()
@@ -118,15 +166,30 @@ class VectorStoreService:
             doc_id = row.get("id")
             seen_ids.add(doc_id)
             reg = registered.get(doc_id,{})
+            chunk_count = int(row.get("chunk_count") or 0)
+            status, error_message = _document_processing_status(
+                chunk_count,
+                reg.get("task_status"),
+                reg.get("task_error"),
+            )
             docs_info.append(_entry(
                 doc_id,reg.get("filename") or row.get("filename") or "unknown",
-                row.get("user_id"),row.get("chunk_count") or 0,
-                row.get("first_text") or "",reg.get("created_at")))
+                row.get("user_id"),chunk_count,
+                row.get("first_text") or "",reg.get("created_at"),
+                status,error_message))
         #注册了但尚未抽取完成的文档（Neo4j 还没有 Doc 节点）
         for rid,meta in registered.items():
             if rid in seen_ids:
                 continue
-            docs_info.append(_entry(rid,meta['filename'],user_id,0,"",meta['created_at']))
+            status, error_message = _document_processing_status(
+                0,
+                meta.get("task_status"),
+                meta.get("task_error"),
+            )
+            docs_info.append(_entry(
+                rid,meta['filename'],user_id,0,"",meta['created_at'],
+                status,error_message,
+            ))
         docs_info.sort(key=lambda  d:(d['created_at'] is not None,d['created_at'] or ""))
         logger.info(f"知识库获取用户{user_id}的知识库文档，共{len(docs_info)}个文件")
         return docs_info
